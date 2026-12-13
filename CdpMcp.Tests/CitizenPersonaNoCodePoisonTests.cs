@@ -57,7 +57,7 @@ public sealed class CitizenPersonaNoCodePoisonTests
             Assert.DoesNotContain(poison, wire, StringComparison.Ordinal);
         }
 
-        Assert.Contains("file_path=rel/note.md", wire, StringComparison.Ordinal);
+        Assert.Contains("path=rel/note.md", wire, StringComparison.Ordinal);
         Assert.Contains("placeholders ≠ leaf", wire, StringComparison.Ordinal);
     }
 }
