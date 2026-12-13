@@ -49,8 +49,8 @@ internal static class VisibleToolCatalog
         "git_preflight",
         // knowledge-read → knowledge { recall|tags|read|list|definition|procedure|process|packs|radiusGate }; write stays
         "memory_world_knowledge_tags",
-        "memory_world_read_knowledge_file",
-        "memory_world_list_knowledge_files",
+        "memory_world_kb_get",
+        "memory_world_kb_list",
         "memory_world_recall_knowledge",
         "memory_world_get_definition",
         "memory_world_get_procedure",

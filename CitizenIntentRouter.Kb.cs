@@ -52,7 +52,7 @@ internal static partial class CitizenIntentRouter
         else if (string.IsNullOrWhiteSpace(tool) && LooksLikeKnowledgeFilePath(filePathHint))
         {
             // Lived: operator gave knowledge/… path; bare kb → list_pack; read without shape → missing.
-            tool = "read_knowledge_file";
+            tool = "kb_get";
         }
         else
         {
@@ -84,7 +84,7 @@ internal static partial class CitizenIntentRouter
 
         // Path prefix → notes facet (skill roots=domains|templates; world=worlds|META|.).
         // Lived SoftFL: bare kb + domains/… defaulted world → outside roots → Hands FAIL + empty Radio.
-        if (tool is "read_knowledge_file" or "list_knowledge_files" or "knowledge_tags"
+        if (tool is "kb_get" or "kb_list" or "kb_add" or "kb_update" or "kb_delete" or "knowledge_tags"
             && InferNotesFacetFromPath(filePathHint) is { } pathFacet)
             facet = pathFacet;
 
@@ -96,9 +96,10 @@ internal static partial class CitizenIntentRouter
             return new Route(Verb.Kb, raw, Ok: false, Op: tool, Server: facet, Go: "kb", Reason: "kb_process_id_required");
         if (tool is "get_procedure" && string.IsNullOrWhiteSpace(ExtractKeyedValue(work, "procedure_id")))
             return new Route(Verb.Kb, raw, Ok: false, Op: tool, Server: facet, Go: "kb", Reason: "kb_procedure_id_required");
-        if (tool is "read_knowledge_file"
+        if (tool is "kb_get"
             && string.IsNullOrWhiteSpace(ExtractKeyedValue(work, "file_path"))
-            && string.IsNullOrWhiteSpace(ExtractKeyedValue(work, "path")))
+            && string.IsNullOrWhiteSpace(ExtractKeyedValue(work, "path"))
+            && string.IsNullOrWhiteSpace(ExtractKeyedValue(work, "id")))
             return new Route(Verb.Kb, raw, Ok: false, Op: tool, Server: facet, Go: "kb", Reason: "kb_file_path_required");
 
         return new Route(
@@ -192,7 +193,7 @@ internal static partial class CitizenIntentRouter
     static string DefaultToolForFacet(string facet) =>
         facet switch
         {
-            Cdp.Core.CdpDomains.MemoryProject => "list_knowledge_files",
+            Cdp.Core.CdpDomains.MemoryProject => "kb_list",
             Cdp.Core.CdpDomains.MemorySession => "memory_health",
             Cdp.Core.CdpDomains.MemorySelfFinding => "findings",
             Cdp.Core.CdpDomains.MemorySelfFailure => "failures",
@@ -247,11 +248,14 @@ internal static partial class CitizenIntentRouter
             "procedure" => "get_procedure",
             "list" or "pack" => "list_pack",
             "radius" or "gate" => "radius_gate_check",
-            "read" or "file" or "readknowledgefile" or "read_knowledgefile"
-                => "read_knowledge_file",
+            "read" or "file" or "kb_get" or "read_knowledge_file" or "readknowledgefile" or "read_knowledgefile"
+                => "kb_get",
             "tags" => "knowledge_tags",
-            "files" or "ls" or "listknowledgefiles" or "list_knowledgefiles"
-                => "list_knowledge_files",
+            "files" or "ls" or "kb_list" or "list_knowledge_files" or "listknowledgefiles" or "list_knowledgefiles"
+                => "kb_list",
+            "kb_add" => "kb_add",
+            "kb_update" => "kb_update",
+            "kb_delete" => "kb_delete",
             "hot" or "read_hot" => "read_hot_context",
             "recall" or "recall_knowledge" or "find_kb" => "recall_knowledge",
             "search" or "search_kb" or "search_corpus" => "recall_knowledge",
@@ -284,7 +288,8 @@ internal static partial class CitizenIntentRouter
     static bool IsNotesTool(string tool) =>
         tool is "get_definition" or "list_pack" or "get_process" or "get_procedure"
             or "radius_gate_check"
-            or "read_knowledge_file" or "knowledge_tags" or "recall_knowledge" or "list_knowledge_files";
+            or "kb_get" or "knowledge_tags" or "recall_knowledge" or "kb_list"
+            or "kb_add" or "kb_update" or "kb_delete";
 
     static bool IsSessionTool(string tool) =>
         tool is "route_context" or "read_hot_context" or "memory_health"

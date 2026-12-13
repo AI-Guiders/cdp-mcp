@@ -37,7 +37,7 @@ internal sealed class KnowledgeReadQuery
             ["path"] = JsonSerializer.SerializeToElement(path),
             ["mode"] = JsonSerializer.SerializeToElement(mode),
         };
-        return DispatchAsync("memory_world_read_knowledge_file", "knowledge_read/v0", args, ct);
+        return DispatchAsync("memory_world_kb_get", "knowledge_read/v0", args, ct);
     }
 
     public Task<EngineEnvelopeNode> List(string? subdir = null, CancellationToken ct = default)
@@ -45,7 +45,7 @@ internal sealed class KnowledgeReadQuery
         var args = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
         if (!string.IsNullOrWhiteSpace(subdir))
             args["subdir"] = JsonSerializer.SerializeToElement(subdir);
-        return DispatchAsync("memory_world_list_knowledge_files", "knowledge_list/v0", args, ct);
+        return DispatchAsync("memory_world_kb_list", "knowledge_list/v0", args, ct);
     }
 
     public Task<EngineEnvelopeNode> Definition(

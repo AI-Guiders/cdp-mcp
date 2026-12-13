@@ -8,16 +8,17 @@ namespace CdpMcp.Tests;
 public sealed class MemoryScopeGatewayTests
 {
     [Fact]
-    public void Read_knowledge_file_path_alias_maps_to_file_path()
+    public void Kb_get_file_path_alias_maps_to_path()
     {
         var gw = new MemoryScopeGateway("memory_world", ["worlds", "META", "."]);
         var args = gw.Apply(
-            "read_knowledge_file",
+            "kb_get",
             new Dictionary<string, JsonElement>
             {
-                ["path"] = JsonSerializer.SerializeToElement("META/environment-axioms.md")
+                ["file_path"] = JsonSerializer.SerializeToElement("META/environment-axioms.md")
             });
-        Assert.Equal("META/environment-axioms.md", args["file_path"].GetString());
+        Assert.Equal("META/environment-axioms.md", args["path"].GetString());
+        Assert.False(args.ContainsKey("file_path"));
     }
 
     [Fact]
@@ -25,12 +26,12 @@ public sealed class MemoryScopeGatewayTests
     {
         var gw = new MemoryScopeGateway("memory_world", ["worlds", "META", "."]);
         var args = gw.Apply(
-            "read_knowledge_file",
+            "kb_get",
             new Dictionary<string, JsonElement>
             {
-                ["file_path"] = JsonSerializer.SerializeToElement("SHOWCASE.md")
+                ["path"] = JsonSerializer.SerializeToElement("SHOWCASE.md")
             });
-        Assert.Equal("SHOWCASE.md", args["file_path"].GetString());
+        Assert.Equal("SHOWCASE.md", args["path"].GetString());
     }
 
     [Fact]
@@ -38,10 +39,10 @@ public sealed class MemoryScopeGatewayTests
     {
         var gw = new MemoryScopeGateway("memory_world", ["worlds", "META", "."]);
         var ex = Assert.Throws<ArgumentException>(() => gw.Apply(
-            "read_knowledge_file",
+            "kb_get",
             new Dictionary<string, JsonElement>
             {
-                ["file_path"] = JsonSerializer.SerializeToElement("work/projects/x.md")
+                ["path"] = JsonSerializer.SerializeToElement("work/projects/x.md")
             }));
         Assert.Contains("outside memory_world roots", ex.Message, StringComparison.Ordinal);
     }
@@ -51,10 +52,10 @@ public sealed class MemoryScopeGatewayTests
     {
         var gw = new MemoryScopeGateway("memory_project", ["work/projects", "personal"]);
         var ex = Assert.Throws<ArgumentException>(() => gw.Apply(
-            "read_knowledge_file",
+            "kb_get",
             new Dictionary<string, JsonElement>
             {
-                ["file_path"] = JsonSerializer.SerializeToElement("SHOWCASE.md")
+                ["path"] = JsonSerializer.SerializeToElement("SHOWCASE.md")
             }));
         Assert.Contains("knowledge-root hub files need", ex.Message, StringComparison.Ordinal);
     }
@@ -64,7 +65,7 @@ public sealed class MemoryScopeGatewayTests
     {
         var gw = new MemoryScopeGateway("memory_world", ["worlds", "META", "."]);
         var args = gw.Apply(
-            "list_knowledge_files",
+            "kb_list",
             new Dictionary<string, JsonElement>());
         Assert.Equal("worlds", args["subdir"].GetString());
     }
@@ -74,7 +75,7 @@ public sealed class MemoryScopeGatewayTests
     {
         var gw = new MemoryScopeGateway("memory_world", ["worlds", "META", "."]);
         var args = gw.Apply(
-            "list_knowledge_files",
+            "kb_list",
             new Dictionary<string, JsonElement>
             {
                 ["path"] = JsonSerializer.SerializeToElement(".")
@@ -88,12 +89,29 @@ public sealed class MemoryScopeGatewayTests
     {
         var gw = new MemoryScopeGateway("memory_world", ["worlds", "META", "."]);
         var args = gw.Apply(
-            "list_knowledge_files",
+            "kb_list",
             new Dictionary<string, JsonElement>
             {
                 ["subdir"] = JsonSerializer.SerializeToElement(".")
             });
         Assert.Equal(".", args["subdir"].GetString());
+    }
+
+    [Fact]
+    public void Kb_add_dir_and_kb_update_move_to_enforce_roots()
+    {
+        var gw = new MemoryScopeGateway("memory_project", ["work/projects", "personal"]);
+        var addArgs = gw.Apply("kb_add", new Dictionary<string, JsonElement>
+        {
+            ["dir"] = JsonSerializer.SerializeToElement("work/projects/foo")
+        });
+        Assert.Equal("work/projects/foo", addArgs["dir"].GetString());
+
+        Assert.Throws<ArgumentException>(() => gw.Apply("kb_update", new Dictionary<string, JsonElement>
+        {
+            ["path"] = JsonSerializer.SerializeToElement("work/projects/foo/README.md"),
+            ["move_to"] = JsonSerializer.SerializeToElement("worlds/outside/README.md")
+        }));
     }
 
     [Fact]

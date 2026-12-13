@@ -174,7 +174,7 @@ public sealed class CitizenResultWakeTests : IDisposable
     public void AfterHands_kb_drop_arms_kb_charge_not_take_leaf()
     {
         var dropped = new CitizenPeerAck.Result(
-            "ack=0/1 kb memory_world read_knowledge_file missing",
+            "ack=0/1 kb memory_world kb_get missing",
             "intent_dropped",
             0,
             1,
@@ -186,14 +186,14 @@ public sealed class CitizenResultWakeTests : IDisposable
         var body = doc.RootElement.GetProperty("body").GetString()!;
         Assert.StartsWith("reason=peer_ready_kb", body, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("PASTE leaf take", body, StringComparison.Ordinal);
-        Assert.Contains("file_path=", body, StringComparison.Ordinal);
+        Assert.Contains("path=", body, StringComparison.Ordinal);
     }
 
     [Fact]
     public void AfterHands_kb_applied_arms_kb_not_mention_take()
     {
         var applied = new CitizenPeerAck.Result(
-            "ack=1/1 kb memory_world read_knowledge_file ok",
+            "ack=1/1 kb memory_world kb_get ok",
             "intent_ack",
             1,
             0,

@@ -1,9 +1,8 @@
-using AIGuiders.Platform.Execution.CommandPlane;
-using AIGuiders.Platform.IntermediateRepresentation.Command;
+using Cdp.Deploy.Generated;
 
 namespace Cdp.Deploy;
 
-/// <summary>Longest-prefix catalog resolve — mirrors <c>SlashLineResolver.TryResolveBody</c> (ADR-0150).</summary>
+/// <summary>Longest-prefix deploy command head resolve without GDL catalog runtime.</summary>
 static class DeployCatalogPathResolver
 {
     public readonly record struct Resolution(
@@ -14,20 +13,27 @@ static class DeployCatalogPathResolver
         bool EndsWithSpaceAfterPath,
         bool HasArgTailContent);
 
-    public static bool TryResolveBody(string body, CommandCatalogIndex catalog, out Resolution resolution)
+    public static bool TryResolveBody(
+        string body,
+        IReadOnlyDictionary<string, CdpDeployCatalog.DeployHeadMeta> heads,
+        out Resolution resolution)
     {
         resolution = default;
         ParseBody(body, out var tokens, out var endsWithSpace);
         if (tokens.Count == 0)
             return false;
 
-        if (!catalog.TryResolveLongestPrefix(
-                tokens, endsWithSpace,
-                out var path, out var argTail, out var isExact, out var endsSpaceAfter, out var _))
+        var head = tokens[0];
+        if (!heads.ContainsKey(head))
             return false;
 
+        var canonicalPath = heads.Keys.First(k => string.Equals(k, head, StringComparison.OrdinalIgnoreCase));
+        var argTail = tokens.Count > 1 ? string.Join(' ', tokens.Skip(1)) : "";
+        var isExact = tokens.Count == 1;
+        var endsSpaceAfter = tokens.Count > 1 || endsWithSpace;
+
         resolution = new Resolution(
-            path,
+            canonicalPath,
             argTail,
             true,
             isExact,

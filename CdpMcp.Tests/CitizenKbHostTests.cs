@@ -25,7 +25,7 @@ public sealed class CitizenKbHostTests
         var r = CitizenIntentRouter.RouteOne(
             "kb file_path=knowledge/worlds/world-life/playbook-world-life-modeling-toolchain-v1.md");
         Assert.True(r.Ok);
-        Assert.Equal("read_knowledge_file", r.Op);
+        Assert.Equal("kb_get", r.Op);
         Assert.Equal("memory_world", r.Server);
     }
 
@@ -34,16 +34,16 @@ public sealed class CitizenKbHostTests
     {
         var r = CitizenIntentRouter.RouteOne("kb path=worlds/world-life/playbook-world-life-modeling-toolchain-v1.md");
         Assert.True(r.Ok);
-        Assert.Equal("read_knowledge_file", r.Op);
+        Assert.Equal("kb_get", r.Op);
     }
 
     [Fact]
     public void Route_kb_domains_path_binds_skill_facet()
     {
         var r = CitizenIntentRouter.RouteOne(
-            "kb read_knowledge_file file_path=domains/agent-operations/note-equal-standing-index-v1.md");
+            "kb kb_get path=domains/agent-operations/note-equal-standing-index-v1.md");
         Assert.True(r.Ok);
-        Assert.Equal("read_knowledge_file", r.Op);
+        Assert.Equal("kb_get", r.Op);
         Assert.Equal(CdpDomains.MemorySkill, r.Server);
     }
 
@@ -53,7 +53,7 @@ public sealed class CitizenKbHostTests
         var r = CitizenIntentRouter.RouteOne(
             "kb readknowledgefile file_path=domains/agent-operations/note-equal-standing-index-v1.md");
         Assert.True(r.Ok);
-        Assert.Equal("read_knowledge_file", r.Op);
+        Assert.Equal("kb_get", r.Op);
         Assert.Equal(CdpDomains.MemorySkill, r.Server);
     }
 
@@ -74,8 +74,8 @@ public sealed class CitizenKbHostTests
         string? seen = null;
         CitizenRouteHost.KbCallOverride = (_, tool, args) =>
         {
-            Assert.Equal("read_knowledge_file", tool);
-            seen = args["file_path"].GetString();
+            Assert.Equal("kb_get", tool);
+            seen = args["path"].GetString();
             return Task.FromResult("# N-Why Stop Criterion\n\nbody");
         };
         try
@@ -149,7 +149,7 @@ public sealed class CitizenKbHostTests
     }
 
     [Theory]
-    [InlineData("kb facet=project", "list_knowledge_files", "memory_project")]
+    [InlineData("kb facet=project", "kb_list", "memory_project")]
     [InlineData("kb facet=session", "memory_health", "memory_session")]
     [InlineData("kb facet=finding", "findings", "memory_self_finding")]
     [InlineData("kb facet=failure", "failures", "memory_self_failure")]
@@ -162,7 +162,7 @@ public sealed class CitizenKbHostTests
     [InlineData("kb failures", "failures", "memory_self_failure")]
     [InlineData("kb health", "memory_health", "memory_session")]
     [InlineData("kb memory_health", "memory_health", "memory_session")]
-    [InlineData("memory_project list_knowledge_files", "list_knowledge_files", "memory_project")]
+    [InlineData("memory_project kb_list", "kb_list", "memory_project")]
     [InlineData("memory_session memory_health", "memory_health", "memory_session")]
     [InlineData("memory_self_finding findings", "findings", "memory_self_finding")]
     [InlineData("memory_self_failure failures", "failures", "memory_self_failure")]
@@ -218,13 +218,13 @@ public sealed class CitizenKbHostTests
         CitizenRouteHost.UnbindLifecycle();
         CitizenRouteHost.KbCallOverride = (_, tool, _) =>
         {
-            Assert.Equal("read_knowledge_file", tool);
+            Assert.Equal("kb_get", tool);
             return Task.FromResult("# SHOWCASE\n\nHub map for agent-notes.");
         };
         try
         {
             var applied = CitizenRouteHost.Execute(
-                [CitizenIntentRouter.RouteOne("kb read_knowledge_file file_path=SHOWCASE.md")]);
+                [CitizenIntentRouter.RouteOne("kb kb_get path=SHOWCASE.md")]);
             Assert.Single(applied);
             Assert.True(applied[0].Ok);
             Assert.Contains("SHOWCASE", applied[0].Pulse, StringComparison.Ordinal);
@@ -426,14 +426,14 @@ public sealed class CitizenKbHostTests
         CitizenRouteHost.UnbindLifecycle();
         CitizenRouteHost.KbCallOverride = (_, tool, _) =>
         {
-            Assert.Equal("list_knowledge_files", tool);
+            Assert.Equal("kb_list", tool);
             return Task.FromResult(
                 "{\"path\":\"/kb\",\"total\":2,\"files\":[{\"path\":\"projects/a.md\",\"size_bytes\":10},{\"path\":\"META/b.md\",\"size_bytes\":20}]}");
         };
         try
         {
             var applied = CitizenRouteHost.Execute(
-                [CitizenIntentRouter.RouteOne("kb facet=project list_knowledge_files")]);
+                [CitizenIntentRouter.RouteOne("kb facet=project kb_list")]);
             Assert.Single(applied);
             Assert.True(applied[0].Ok, applied[0].Reason);
             Assert.Contains("2 file(s)", applied[0].Pulse, StringComparison.Ordinal);
@@ -877,7 +877,7 @@ public sealed class CitizenKbHostTests
         try
         {
             var applied = CitizenRouteHost.Execute(
-                [CitizenIntentRouter.RouteOne("kb facet=world list_knowledge_files path=../outside")]);
+                [CitizenIntentRouter.RouteOne("kb facet=world kb_list path=../outside")]);
             Assert.Single(applied);
             Assert.False(applied[0].Ok);
             Assert.Contains("need relative_path=", applied[0].Pulse, StringComparison.Ordinal);
@@ -895,13 +895,13 @@ public sealed class CitizenKbHostTests
         CitizenRouteHost.UnbindLifecycle();
         CitizenRouteHost.KbCallOverride = (_, tool, _) =>
         {
-            Assert.Equal("read_knowledge_file", tool);
+            Assert.Equal("kb_get", tool);
             return Task.FromResult("");
         };
         try
         {
             var applied = CitizenRouteHost.Execute(
-                [CitizenIntentRouter.RouteOne("kb facet=world read_knowledge_file file_path=no-such.md")]);
+                [CitizenIntentRouter.RouteOne("kb facet=world kb_get path=no-such.md")]);
             Assert.Single(applied);
             Assert.False(applied[0].Ok);
             Assert.Contains("missing", applied[0].Pulse, StringComparison.Ordinal);

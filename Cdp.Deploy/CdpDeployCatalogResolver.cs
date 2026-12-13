@@ -1,4 +1,3 @@
-using AIGuiders.Platform.Execution.CommandPlane;
 using AIGuiders.Platform.Modeling.Notations.Argument;
 using AIGuiders.Platform.Notations;
 using AIGuiders.Platform.Notations.Argument.Kv;
@@ -7,8 +6,8 @@ using Cdp.Deploy.Generated;
 namespace Cdp.Deploy;
 
 /// <summary>
-/// Federation deploy command resolve — console path/kv split + catalog longest-prefix match
-/// (GUIDERS-ADR-0065 / ADR-0015; mirrors ConsoleCommandNotation + SlashLineResolver).
+/// Federation deploy command resolve — console path/kv split + deploy head match
+/// (GUIDERS-ADR-0065 / ADR-0015).
 /// </summary>
 public sealed class CdpDeployCatalogResolver
 {
@@ -42,9 +41,9 @@ public sealed class CdpDeployCatalogResolver
         "debug",
     };
 
-    readonly CommandCatalogIndex _catalog;
-
-    CdpDeployCatalogResolver() => _catalog = CdpDeployCatalogBuilder.Build();
+    CdpDeployCatalogResolver()
+    {
+    }
 
     public bool TryParse(string head, IReadOnlyList<string> tokens, out CdpDeployReplCommand command)
     {
@@ -69,7 +68,7 @@ public sealed class CdpDeployCatalogResolver
             return false;
 
         var body = string.Join(' ', pathWire.Tokens);
-        if (!DeployCatalogPathResolver.TryResolveBody(body, _catalog, out var resolution))
+        if (!DeployCatalogPathResolver.TryResolveBody(body, CdpDeployCatalog.Heads, out var resolution))
             return false;
 
         if (!CdpDeployCatalog.Heads.TryGetValue(resolution.CanonicalPath, out var meta))

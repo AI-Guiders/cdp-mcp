@@ -147,7 +147,7 @@ internal static partial class CitizenRouteHost
         {
             "kb_process_id_required" => TruncPulse("kb " + facet + " " + tool + " need process_id="),
             "kb_procedure_id_required" => TruncPulse("kb " + facet + " " + tool + " need procedure_id="),
-            "kb_file_path_required" => TruncPulse("kb " + facet + " " + tool + " need file_path= (relative under knowledge/; strip knowledge/ prefix)"),
+            "kb_file_path_required" => TruncPulse("kb " + facet + " " + tool + " need path= (relative under knowledge/; strip knowledge/ prefix)"),
             _ => null
         };
     }
@@ -230,7 +230,7 @@ internal static partial class CitizenRouteHost
 
 
     /// <summary>
-    /// AN <c>read_knowledge_file</c> / facet <c>man</c> return raw text (not lifecycle JSON).
+    /// AN <c>kb_get</c> / facet <c>man</c> return raw text in full/section mode (or JSON in outline mode).
     /// Missing → empty string → fail; non-empty body → ok.
     /// </summary>
     static bool TryReadKbOk(string json, string tool)
@@ -238,7 +238,7 @@ internal static partial class CitizenRouteHost
         if (TryReadLifecycleOk(json))
             return true;
 
-        if (tool is not ("read_knowledge_file" or "list_knowledge_files" or "man"))
+        if (tool is not ("kb_get" or "kb_list" or "man"))
             return false;
 
         if (string.IsNullOrWhiteSpace(json))
@@ -299,15 +299,16 @@ internal static partial class CitizenRouteHost
         }
 
         // Lived SoftFL: path= / knowledge/worlds/… → AN joins knowledge/knowledge/… → empty → missing.
-        if (tool is "read_knowledge_file")
+        if (tool is "kb_get" or "kb_add" or "kb_update" or "kb_delete")
         {
-            if (!args.ContainsKey("file_path") && args.TryGetValue("path", out var pathEl))
-                args["file_path"] = pathEl;
-            if (args.TryGetValue("file_path", out var fpEl)
-                && fpEl.ValueKind == JsonValueKind.String
-                && fpEl.GetString() is { Length: > 0 } fp)
+            if (!args.ContainsKey("path") && args.TryGetValue("file_path", out var fpEl))
+                args["path"] = fpEl;
+            args.Remove("file_path");
+            if (args.TryGetValue("path", out var pathEl)
+                && pathEl.ValueKind == JsonValueKind.String
+                && pathEl.GetString() is { Length: > 0 } p)
             {
-                args["file_path"] = JsonSerializer.SerializeToElement(NormalizeKnowledgeRelativeFilePath(fp));
+                args["path"] = JsonSerializer.SerializeToElement(NormalizeKnowledgeRelativeFilePath(p));
             }
         }
 
@@ -330,6 +331,7 @@ internal static partial class CitizenRouteHost
     static readonly string[] KbArgKeys =
     [
         "pack_id", "pack_path", "definition_id", "process_id", "procedure_id",
+        "id", "type", "description", "section", "target", "dir", "slug", "move_to", "body", "append_body",
         "file_path", "subdir", "path", "claim", "delta_radius",
         "radius_before", "radius_after", "workspace_path", "query", "q", "mode",
         "active_scope", "primary_project_id", "scope_only",
@@ -404,11 +406,11 @@ internal static partial class CitizenRouteHost
         catch
         {
             // Missing knowledge file → empty body (not SoftFL-invent content / need @intent project path=).
-            if (tool is "read_knowledge_file" && string.IsNullOrWhiteSpace(json))
+            if (tool is "kb_get" && string.IsNullOrWhiteSpace(json))
                 return TruncPulse("kb " + facet + " " + tool + " missing · relative under knowledge/; strip knowledge/ prefix");
 
-            // Raw text from read_knowledge_file / facet man — short preview, not silent parse fail.
-            if ((tool is "read_knowledge_file" or "man") && !string.IsNullOrWhiteSpace(json))
+            // Raw text from kb_get / facet man — short preview, not silent parse fail.
+            if ((tool is "kb_get" or "man") && !string.IsNullOrWhiteSpace(json))
             {
                 var one = json.Replace('\r', ' ').Replace('\n', ' ').Trim();
                 if (one.Length > 72)

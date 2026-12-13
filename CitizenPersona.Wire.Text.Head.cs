@@ -59,16 +59,16 @@ internal static partial class CitizenPersona
           @intent kb list_pack pack_id=sample-pack
           @intent kb get_process process_id=sample-process
           @intent kb facet=skill list_pack
-          @intent kb facet=project list_knowledge_files
+          @intent kb facet=project kb_list
           @intent kb facet=session memory_health
           @intent kb facet=finding findings
           @intent kb facet=failure failures
           @intent kb facet=task route_next
-          @intent kb list_knowledge_files path=.
-          @intent kb read_knowledge_file file_path=rel/note.md
-          Note: hub root "." = ~24 knowledge files; worlds dump ≠ hub and ≠ cannot-read. Prefer list path=. then read file_path= from the hit — placeholders ≠ leaf.
+          @intent kb kb_list path=.
+          @intent kb kb_get path=rel/note.md
+          Note: hub root "." = ~24 knowledge files; worlds dump ≠ hub and ≠ cannot-read. Prefer kb_list path=. then kb_get path= from the hit — placeholders ≠ leaf.
           @intent memory_world list_pack
-          @intent memory_project list_knowledge_files
+          @intent memory_project kb_list
           @intent memory_session memory_health
           @intent memory_self_finding findings
           @intent memory_self_failure failures

@@ -145,8 +145,8 @@ internal static class CitizenResultWake
     /// <summary>Lived: kb missing/list_pack thrash while SoftFL leaf take woke — keep dig on kb axis.</summary>
     public const string PeerReadyKbCharge =
         "reason=peer_ready_kb — kb hand returned; verify pulse. "
-        + "If missing: PASTE @intent kb read_knowledge_file file_path=… relative under knowledge/ "
-        + "(strip leading knowledge/). path= aliases file_path=. take leaf ≠ this dig. Radio alone ≠ done.";
+        + "If missing: PASTE @intent kb kb_get path=… relative under knowledge/ "
+        + "(strip leading knowledge/). take leaf ≠ this dig. Radio alone ≠ done.";
 
     static readonly JsonSerializerOptions JsonOpts = new()
     {
@@ -269,6 +269,7 @@ internal static class CitizenResultWake
         var tip = peerAck.Peer ?? "";
         return tip.Contains("kb ", StringComparison.OrdinalIgnoreCase)
             || tip.Contains("memory_world", StringComparison.OrdinalIgnoreCase)
+            || tip.Contains("kb_get", StringComparison.OrdinalIgnoreCase)
             || tip.Contains("read_knowledge_file", StringComparison.OrdinalIgnoreCase)
             || tip.Contains("list_pack", StringComparison.OrdinalIgnoreCase);
     }

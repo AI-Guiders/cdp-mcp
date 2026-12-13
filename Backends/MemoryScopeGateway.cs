@@ -12,13 +12,11 @@ internal sealed class MemoryScopeGateway
     {
         "knowledge_tags",
         "recall_knowledge",
-        "read_knowledge_file",
-        "list_knowledge_files",
-        "write_knowledge_file",
-        "append_knowledge_file",
-        "upsert_knowledge_section",
-        "delete_knowledge_section",
-        "delete_knowledge_file",
+        "kb_get",
+        "kb_list",
+        "kb_add",
+        "kb_update",
+        "kb_delete",
         "validate_sections",
         "normalize_sections"
     };
@@ -59,16 +57,28 @@ internal sealed class MemoryScopeGateway
 
         var dict = args.ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
 
-        // GraphQL knowledge.read and Citizen wire use path=; AN tools expect file_path= (CDP-ADR-0233).
-        if (underlyingName is "read_knowledge_file" or "write_knowledge_file" or "append_knowledge_file"
-                or "validate_sections" or "normalize_sections" or "delete_knowledge_file"
-                or "upsert_knowledge_section" or "delete_knowledge_section")
+        // GraphQL knowledge.read and Citizen wire may pass file_path=; kb_* expects path=.
+        if (underlyingName is "kb_get" or "kb_add" or "kb_update" or "kb_delete")
+        {
+            if (HasNonEmpty(dict, "file_path") && !HasNonEmpty(dict, "path"))
+                dict["path"] = dict["file_path"];
+            dict.Remove("file_path");
+
+            if (underlyingName is "kb_add" && HasNonEmpty(dict, "dir"))
+                ApplyPathArg(dict, "dir", injectIfEmpty: false);
+
+            if (underlyingName is "kb_update" && HasNonEmpty(dict, "move_to"))
+                ApplyPathArg(dict, "move_to", injectIfEmpty: false);
+        }
+
+        // validate_sections / normalize_sections still take file_path=.
+        if (underlyingName is "validate_sections" or "normalize_sections")
         {
             if (HasNonEmpty(dict, "path") && !HasNonEmpty(dict, "file_path"))
                 dict["file_path"] = dict["path"];
         }
 
-        // file_path: validate when set (read/write/validate knowledge); never invent a file.
+        // file_path: validate when set (validate/normalize); never invent a file.
         if (HasNonEmpty(dict, "file_path") || (dict.TryGetValue("file_path", out var fpEl)
             && fpEl.ValueKind == JsonValueKind.String))
         {
@@ -76,7 +86,7 @@ internal sealed class MemoryScopeGateway
         }
 
         // subdir/path: list injects facet root; knowledge_tags federated recall does not (CDP-ADR-0210).
-        var listLike = underlyingName is "list_knowledge_files";
+        var listLike = underlyingName is "kb_list";
         // Citizen wire uses path=; AN list/tags only read subdir — mirror before inject.
         if (listLike && HasNonEmpty(dict, "path") && !HasNonEmpty(dict, "subdir"))
             dict["subdir"] = dict["path"];
@@ -95,13 +105,14 @@ internal sealed class MemoryScopeGateway
         }
         else if (listLike || HasNonEmpty(dict, "subdir"))
         {
-            // path=. / subdir=. = hub-only for list_knowledge_files — never PreferInject worlds over it.
+            // path=. / subdir=. = hub-only for kb_list — never PreferInject worlds over it.
             var hubList = listLike
                 && (IsHubListMarker(dict, "subdir") || IsHubListMarker(dict, "path"));
             ApplyPathArg(dict, "subdir", injectIfEmpty: listLike && !hubList);
         }
 
-        if (HasNonEmpty(dict, "path"))
+        if (HasNonEmpty(dict, "path") || (dict.TryGetValue("path", out var pathEl)
+            && pathEl.ValueKind == JsonValueKind.String && underlyingName is "kb_get" or "kb_add" or "kb_update" or "kb_delete"))
             ApplyPathArg(dict, "path", injectIfEmpty: false);
 
         return dict;

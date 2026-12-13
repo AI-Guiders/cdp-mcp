@@ -282,15 +282,31 @@ internal sealed class CdpHostRuntime : IAsyncDisposable
             var handlers = notesRuntime.Handlers;
             IdeLearnChannel.Configure((filePath, content) =>
             {
-                var args = projectScope.Apply(
-                    "write_knowledge_file",
-                    new Dictionary<string, JsonElement>(StringComparer.Ordinal)
-                    {
-                        ["file_path"] = JsonSerializer.SerializeToElement(filePath),
-                        ["content"] = JsonSerializer.SerializeToElement(content),
-                        ["allow_shrink"] = JsonSerializer.SerializeToElement(true)
-                    });
-                return handlers.Handle("write_knowledge_file", args);
+                var title = ExtractLearnTitle(content, filePath);
+                try
+                {
+                    var addArgs = projectScope.Apply(
+                        "kb_add",
+                        new Dictionary<string, JsonElement>(StringComparer.Ordinal)
+                        {
+                            ["type"] = JsonSerializer.SerializeToElement("Note"),
+                            ["title"] = JsonSerializer.SerializeToElement(title),
+                            ["path"] = JsonSerializer.SerializeToElement(filePath),
+                            ["body"] = JsonSerializer.SerializeToElement(content),
+                        });
+                    return handlers.Handle("kb_add", addArgs);
+                }
+                catch (InvalidOperationException ex) when (ex.Message.Contains("already exists", StringComparison.OrdinalIgnoreCase))
+                {
+                    var updateArgs = projectScope.Apply(
+                        "kb_update",
+                        new Dictionary<string, JsonElement>(StringComparer.Ordinal)
+                        {
+                            ["path"] = JsonSerializer.SerializeToElement(filePath),
+                            ["body"] = JsonSerializer.SerializeToElement(content),
+                        });
+                    return handlers.Handle("kb_update", updateArgs);
+                }
             });
         }
         IdeFlightDataRecorder.BindContext(() => new IdeFlightDataRecorder.FdrContextSnap(
@@ -583,6 +599,21 @@ internal sealed class CdpHostRuntime : IAsyncDisposable
         _intercomCannon?.Dispose();
         _tenantRegistry.Dispose();
         return ValueTask.CompletedTask;
+    }
+
+    static string ExtractLearnTitle(string content, string filePath)
+    {
+        foreach (var rawLine in content.Split('\n'))
+        {
+            var line = rawLine.Trim();
+            if (line.StartsWith("# ", StringComparison.Ordinal))
+            {
+                var heading = line[2..].Trim();
+                if (heading.Length > 0)
+                    return heading;
+            }
+        }
+        return Path.GetFileNameWithoutExtension(filePath);
     }
 }
 

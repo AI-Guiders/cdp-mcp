@@ -188,7 +188,7 @@ var packOk = packDef.Contains("debug-radius", StringComparison.Ordinal)
     && gate.Contains("\"ok\": true", StringComparison.Ordinal)
     && session.Contains("bug-radius-shrink", StringComparison.Ordinal);
 var recallOk = shortlist.Contains("get_definition", StringComparison.Ordinal)
-    && !shortlist.Contains("list_knowledge_files", StringComparison.Ordinal);
+    && !shortlist.Contains("kb_list", StringComparison.Ordinal);
 var roslynOk = caps.Contains("\"roslyn\"", StringComparison.Ordinal)
     && roslynPing.Contains("OK", StringComparison.Ordinal);
 var gitOk = caps.Contains("\"git\"", StringComparison.Ordinal)
