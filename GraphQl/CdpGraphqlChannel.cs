@@ -73,7 +73,8 @@ internal static class CdpGraphqlChannel
             new { id = 11, title = "project list + sln projects", query = "{ project { list { ok schema hint } scene { ok schema hint } } sln { list { ok schema hint } projects { ok schema hint } } }" },
             new { id = 12, title = "knowledge pack gets", query = "{ knowledge { packs(packId: \"epistemic-scene\") { ok schema hint } definition(definitionId: \"debug-radius\") { ok schema hint } procedure(procedureId: \"mutate-plan-then-act\") { ok schema hint } } }" },
             new { id = 13, title = "knowledge hot + route L0", query = "{ knowledge { hotContext { ok schema hint rawJson } routeContext(query: \"mutate plan kb router\") { ok schema hint rawJson } } }" },
-            new { id = 14, title = "OKF graph boolean query", query = "{ knowledge { concepts(facet: \"project\", where: { or: [{ type: { eq: \"Project\" }, field: { key: \"state\", eq: \"archived\" } }, { type: { eq: \"ADR\" }, status: { neq: \"deprecated\" } }] }, first: 20) { totalCount nodes { id type title status outDegree inDegree anchor { wire } } } } }" },
+            new { id = 14, title = "OKF graph boolean query", query = "{ knowledge { concepts(facet: \"project\", where: { or: [{ type: { eq: \"Project\" }, field: { key: \"state\", eq: \"archived\" } }, { type: { eq: \"ADR\" }, status: { neq: DEPRECATED } }] }, first: 20) { totalCount nodes { id type title status trust outDegree inDegree anchor { wire } } } } }" },
+            new { id = 15, title = "OKF single concept + labeled edges", query = "{ knowledge { concept(id: \"agent-notes-mcp\", facet: \"project\") { id path type title status trust outgoing(includeFacets: true) { target targetKind kind field title anchor { wire } } incoming { target targetKind kind title anchor { wire } } anchor { wire } } } }" },
         }
     };
 

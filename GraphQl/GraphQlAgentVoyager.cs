@@ -36,6 +36,17 @@ internal static class GraphQlAgentVoyager
             };
         }
 
+        return FrameForExecutor(exec, typeName, filter, anchorWire, level);
+    }
+
+    internal static object FrameForExecutor(
+        IRequestExecutor exec,
+        string? typeName = null,
+        string? filter = null,
+        string? anchorWire = null,
+        string? detail = null)
+    {
+        var level = NormalizeDetail(detail);
         if (!string.IsNullOrWhiteSpace(anchorWire)
             && TryTypeFromNavAnchor(anchorWire, out var fromAnchor)
             && !string.IsNullOrWhiteSpace(fromAnchor))
@@ -44,8 +55,8 @@ internal static class GraphQlAgentVoyager
         }
 
         typeName = string.IsNullOrWhiteSpace(typeName) ? "Query" : typeName.Trim();
-        var node = FindComplex(exec, typeName);
-        if (node is null)
+        var schemaType = FindSchemaType(exec, typeName);
+        if (schemaType is null)
         {
             return new
             {
@@ -65,65 +76,182 @@ internal static class GraphQlAgentVoyager
         var edges = new List<object>();
         var edgeTypes = new HashSet<string>(StringComparer.Ordinal);
         var full = level == "full";
+        string kind;
 
-        foreach (var f in node.Fields)
+        switch (schemaType)
         {
-            if (f.IsIntrospectionField)
-                continue;
-            if (filterNorm is not null
-                && f.Name.IndexOf(filterNorm, StringComparison.OrdinalIgnoreCase) < 0
-                && f.Type.Print().IndexOf(filterNorm, StringComparison.OrdinalIgnoreCase) < 0)
-            {
-                continue;
-            }
-
-            var returnPrint = f.Type.Print();
-            var targetType = NavigableNamedType(f.Type);
-            string? nav = targetType is null ? null : NavWire(targetType);
-            if (targetType is not null && edgeTypes.Add(targetType))
-                edges.Add(Edge(targetType, viaField: f.Name, viaArg: null, nav!, full));
-
-            if (full)
-            {
-                var args = new List<object>();
-                foreach (var a in f.Arguments)
+            case IComplexTypeDefinition complex:
+                kind = complex is IInterfaceTypeDefinition ? "INTERFACE" : "OBJECT";
+                foreach (var f in complex.Fields)
                 {
-                    var argTarget = NavigableNamedType(a.Type);
-                    args.Add(new
+                    if (f.IsIntrospectionField)
+                        continue;
+                    if (filterNorm is not null
+                        && f.Name.IndexOf(filterNorm, StringComparison.OrdinalIgnoreCase) < 0
+                        && f.Type.Print().IndexOf(filterNorm, StringComparison.OrdinalIgnoreCase) < 0)
                     {
-                        name = a.Name,
-                        type = a.Type.Print(),
-                        nav = argTarget is null ? null : NavWire(argTarget)
-                    });
-                    if (argTarget is not null && edgeTypes.Add(argTarget))
-                        edges.Add(Edge(argTarget, viaField: f.Name, viaArg: a.Name, NavWire(argTarget), full));
-                }
+                        continue;
+                    }
 
-                fields.Add(new
+                    var returnPrint = f.Type.Print();
+                    var targetType = NavigableNamedType(f.Type);
+                    string? nav = targetType is null ? null : NavWire(targetType);
+                    if (targetType is not null && edgeTypes.Add(targetType))
+                        edges.Add(Edge(targetType, viaField: f.Name, viaArg: null, nav!, full));
+
+                    if (full)
+                    {
+                        var args = new List<object>();
+                        foreach (var a in f.Arguments)
+                        {
+                            var argTarget = NavigableNamedType(a.Type);
+                            args.Add(new
+                            {
+                                name = a.Name,
+                                type = a.Type.Print(),
+                                nav = argTarget is null ? null : NavWire(argTarget)
+                            });
+                            if (argTarget is not null && edgeTypes.Add(argTarget))
+                                edges.Add(Edge(argTarget, viaField: f.Name, viaArg: a.Name, NavWire(argTarget), full));
+                        }
+
+                        fields.Add(new
+                        {
+                            name = f.Name,
+                            args,
+                            type = returnPrint,
+                            nav,
+                            description = string.IsNullOrWhiteSpace(f.Description) ? null : f.Description
+                        });
+                    }
+                    else
+                    {
+                        // pulse: name → type → nav; arg tax = count + names only
+                        var argNames = f.Arguments.Select(static a => a.Name).ToArray();
+                        fields.Add(new
+                        {
+                            name = f.Name,
+                            type = returnPrint,
+                            arg_count = argNames.Length,
+                            args = argNames.Length == 0 ? null : argNames,
+                            nav
+                        });
+                    }
+                }
+                break;
+
+            case IInputObjectTypeDefinition inputObj:
+                kind = "INPUT_OBJECT";
+                foreach (var f in inputObj.Fields)
                 {
-                    name = f.Name,
-                    args,
-                    type = returnPrint,
-                    nav,
-                    description = string.IsNullOrWhiteSpace(f.Description) ? null : f.Description
-                });
-            }
-            else
-            {
-                // pulse: name → type → nav; arg tax = count + names only
-                var argNames = f.Arguments.Select(static a => a.Name).ToArray();
-                fields.Add(new
+                    if (filterNorm is not null
+                        && f.Name.IndexOf(filterNorm, StringComparison.OrdinalIgnoreCase) < 0
+                        && f.Type.Print().IndexOf(filterNorm, StringComparison.OrdinalIgnoreCase) < 0)
+                    {
+                        continue;
+                    }
+
+                    var fieldTypePrint = f.Type.Print();
+                    var targetType = NavigableNamedType(f.Type);
+                    string? nav = targetType is null ? null : NavWire(targetType);
+                    if (targetType is not null && edgeTypes.Add(targetType))
+                        edges.Add(Edge(targetType, viaField: f.Name, viaArg: null, nav!, full));
+
+                    if (full)
+                    {
+                        fields.Add(new
+                        {
+                            name = f.Name,
+                            type = fieldTypePrint,
+                            nav,
+                            default_value = f.DefaultValue?.ToString(),
+                            description = string.IsNullOrWhiteSpace(f.Description) ? null : f.Description
+                        });
+                    }
+                    else
+                    {
+                        fields.Add(new
+                        {
+                            name = f.Name,
+                            type = fieldTypePrint,
+                            nav
+                        });
+                    }
+                }
+                break;
+
+            case IEnumTypeDefinition enumDef:
+                kind = "ENUM";
+                foreach (var v in enumDef.Values)
                 {
-                    name = f.Name,
-                    type = returnPrint,
-                    arg_count = argNames.Length,
-                    args = argNames.Length == 0 ? null : argNames,
-                    nav
-                });
-            }
+                    if (filterNorm is not null
+                        && v.Name.IndexOf(filterNorm, StringComparison.OrdinalIgnoreCase) < 0)
+                    {
+                        continue;
+                    }
+
+                    if (full)
+                    {
+                        fields.Add(new
+                        {
+                            name = v.Name,
+                            type = enumDef.Name,
+                            description = string.IsNullOrWhiteSpace(v.Description) ? null : v.Description
+                        });
+                    }
+                    else
+                    {
+                        fields.Add(new
+                        {
+                            name = v.Name,
+                            type = enumDef.Name
+                        });
+                    }
+                }
+                break;
+
+            case IUnionTypeDefinition unionDef:
+                kind = "UNION";
+                foreach (var pt in unionDef.Types)
+                {
+                    if (filterNorm is not null
+                        && pt.Name.IndexOf(filterNorm, StringComparison.OrdinalIgnoreCase) < 0)
+                    {
+                        continue;
+                    }
+
+                    var nav = NavWire(pt.Name);
+                    if (edgeTypes.Add(pt.Name))
+                        edges.Add(Edge(pt.Name, viaField: unionDef.Name, viaArg: null, nav, full));
+
+                    fields.Add(new
+                    {
+                        name = pt.Name,
+                        type = pt.Name,
+                        nav
+                    });
+                }
+                break;
+
+            case IScalarTypeDefinition scalarDef:
+                kind = "SCALAR";
+                if (full && !string.IsNullOrWhiteSpace(scalarDef.Description))
+                {
+                    fields.Add(new
+                    {
+                        name = scalarDef.Name,
+                        type = scalarDef.Name,
+                        description = scalarDef.Description
+                    });
+                }
+                break;
+
+            default:
+                kind = schemaType.Kind.ToString();
+                break;
         }
 
-        var pulse = $"voyager · {node.Name} · fields×{fields.Count} · edges×{edges.Count}"
+        var pulse = $"voyager · {schemaType.Name} · fields×{fields.Count} · edges×{edges.Count}"
             + (filterNorm is null ? "" : " · filter=" + filterNorm)
             + (full ? " · full" : " · pulse");
 
@@ -134,13 +262,13 @@ internal static class GraphQlAgentVoyager
             role = "voyager",
             detail = level,
             pulse,
-            type = node.Name,
-            kind = "OBJECT",
+            type = schemaType.Name,
+            kind,
             filter = filterNorm,
             field_count = fields.Count,
             fields,
             edges,
-            nav_self = NavWire(node.Name),
+            nav_self = NavWire(schemaType.Name),
             nav_root = NavWire("Query"),
             http = full ? CdpGraphQlRegistration.HttpPath : null,
             sdl_path = full ? CdpGraphQlRegistration.SchemaPath : null,
@@ -178,18 +306,19 @@ internal static class GraphQlAgentVoyager
         };
     }
 
-    static IObjectTypeDefinition? FindComplex(IRequestExecutor exec, string name)
+    static ITypeDefinition? FindSchemaType(IRequestExecutor exec, string name)
     {
         if (name.Equals("Query", StringComparison.OrdinalIgnoreCase))
             return exec.Schema.QueryType;
 
         foreach (var t in exec.Schema.Types)
         {
-            if (t is IObjectTypeDefinition ot
-                && ot.Name.Equals(name, StringComparison.OrdinalIgnoreCase)
-                && !ot.Name.StartsWith("__", StringComparison.Ordinal))
+            if (t is (IComplexTypeDefinition or IInputObjectTypeDefinition or IEnumTypeDefinition
+                    or IUnionTypeDefinition or IScalarTypeDefinition)
+                && !t.Name.StartsWith("__", StringComparison.Ordinal)
+                && t.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
             {
-                return ot;
+                return t;
             }
         }
 
@@ -202,7 +331,7 @@ internal static class GraphQlAgentVoyager
         if (named.Name.StartsWith("__", StringComparison.Ordinal))
             return null;
         if (named is IObjectTypeDefinition or IInterfaceTypeDefinition
-            or IInputObjectTypeDefinition or IEnumTypeDefinition)
+            or IInputObjectTypeDefinition or IEnumTypeDefinition or IUnionTypeDefinition)
         {
             return named.Name;
         }

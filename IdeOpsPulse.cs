@@ -77,7 +77,7 @@ internal static class IdeOpsPulse
     {
         var selfRoot = IdeDeploy.ResolveSelfInstallRoot();
         var seat = IdeDeploy.ClassifySeat(selfRoot);
-        var siblingRoot = SiblingRootForSeat(seat);
+        var siblingRoot = SiblingRootForInstall(seat, selfRoot);
         var selfProbe = TryInstallProbe(selfRoot);
         var sibProbe = TryInstallProbe(siblingRoot);
         var lag = SeatVersionsLag(selfProbe, sibProbe);
@@ -96,6 +96,25 @@ internal static class IdeOpsPulse
             sibling_version = c.SiblingVersion,
             lag = c.Lag
         };
+    }
+
+    internal static string SiblingRootForInstall(string seat, string? selfRoot)
+    {
+        if (IsServiceInstallRoot(selfRoot))
+            return IdeDeploy.ServiceTarget;
+        return SiblingRootForSeat(seat);
+    }
+
+    internal static bool IsServiceInstallRoot(string? installRoot)
+    {
+        if (string.IsNullOrWhiteSpace(installRoot))
+            return false;
+        var full = Path.GetFullPath(installRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var service = Path.GetFullPath(IdeDeploy.ServiceTarget).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var staging = service + ".staging";
+        return string.Equals(full, service, StringComparison.OrdinalIgnoreCase)
+               || full.StartsWith(staging + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+               || string.Equals(full, staging, StringComparison.OrdinalIgnoreCase);
     }
 
     internal static string SiblingRootForSeat(string seat) => seat switch

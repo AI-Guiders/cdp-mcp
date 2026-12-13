@@ -69,7 +69,7 @@ internal sealed class KnowledgeReadQueryType : ObjectType<KnowledgeReadQuery>
 
         descriptor
             .Field("concepts")
-            .Description("Typed OKF bundle graph query with recursive boolean where-filter (AND/OR/NOT over any YAML field and edges).")
+            .Description("Typed OKF bundle graph query with recursive boolean where-filter over G = (V, E, L). facet: world | project | skill | all.")
             .Argument("where", a => a.Type<KnowledgeConceptFilterInputType>())
             .Argument("query", a => a.Type<StringType>())
             .Argument("subdir", a => a.Type<StringType>())
@@ -80,13 +80,36 @@ internal sealed class KnowledgeReadQueryType : ObjectType<KnowledgeReadQuery>
             .Resolve(async ctx =>
             {
                 var parent = ctx.Parent<KnowledgeReadQuery>();
+                var nodesSel = ctx.Select("nodes");
+                var includeFields = ctx.ArgumentValue<bool>("includeFields")
+                    || nodesSel.IsSelected("fields")
+                    || nodesSel.IsSelected("field");
                 return await parent.Concepts(
                     ctx.ArgumentValue<KnowledgeConceptFilterInput?>("where"),
                     ctx.ArgumentValue<string?>("query"),
                     ctx.ArgumentValue<string?>("subdir"),
                     ctx.ArgumentValue<string>("facet"),
-                    ctx.ArgumentValue<bool>("includeFields"),
+                    includeFields,
                     ctx.ArgumentValue<int>("first"),
+                    ctx.RequestAborted).ConfigureAwait(false);
+            });
+
+        descriptor
+            .Field("concept")
+            .Description("Single OKF concept vertex in G = (V, E, L) with typed fields, labeled edges, and sections. facet: world | project | skill | all.")
+            .Argument("path", a => a.Type<StringType>())
+            .Argument("id", a => a.Type<StringType>())
+            .Argument("facet", a => a.Type<StringType>().DefaultValue("world"))
+            .Argument("previewLines", a => a.Type<IntType>().DefaultValue(5))
+            .Type<NonNullType<KnowledgeConceptType>>()
+            .Resolve(async ctx =>
+            {
+                var parent = ctx.Parent<KnowledgeReadQuery>();
+                return await parent.Concept(
+                    ctx.ArgumentValue<string?>("path"),
+                    ctx.ArgumentValue<string?>("id"),
+                    ctx.ArgumentValue<string>("facet"),
+                    ctx.ArgumentValue<int>("previewLines"),
                     ctx.RequestAborted).ConfigureAwait(false);
             });
 

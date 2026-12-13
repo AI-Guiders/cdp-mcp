@@ -87,30 +87,61 @@ public sealed class GraphQlKnowledgeHotRouteTests
                 Encoding.UTF8);
             File.WriteAllText(
                 IoPath.Combine(knowledge, "projects", "active-proj", "README.md"),
-                "---\ntype: Project\ntitle: Active Proj\nstatus: stable\nstate: active\nproject: active-proj\n---\n",
+                "---\ntype: Project\ntitle: Active Proj\nstatus: stable\nstate: active\npriority: 2\narchived: false\ntags: [graph, active]\nproject: active-proj\n---\n",
                 Encoding.UTF8);
             File.WriteAllText(
                 IoPath.Combine(knowledge, "projects", "archived-proj", "README.md"),
-                "---\ntype: Project\ntitle: Archived Proj\nstatus: stable\nstate: archived\nproject: archived-proj\n---\n",
+                "---\ntype: Project\ntitle: Archived Proj\nstatus: stable\nstate: archived\npriority: 1\narchived: true\ntags: [graph, archived]\nproject: archived-proj\n---\n",
                 Encoding.UTF8);
             File.WriteAllText(
                 IoPath.Combine(knowledge, "adr", "001.md"),
-                "---\ntype: ADR\ntitle: GraphQL OKF ADR\nstatus: stable\n---\n\nSee [Active](../projects/active-proj/README.md).\n",
+                "---\ntype: ADR\ntitle: GraphQL OKF ADR\nstatus: stable\ntags: [adr, okf]\n---\n\n## Context\n\nSee [Active](../projects/active-proj/README.md).\n",
                 Encoding.UTF8);
 
             var storage = new NotesStorage();
             string? dispatchedTool = null;
+
+            Task<string> Dispatch(string toolName, IReadOnlyDictionary<string, JsonElement> toolArgs, CancellationToken _)
+            {
+                dispatchedTool = toolName;
+                if (toolName.EndsWith("_kb_get", StringComparison.Ordinal))
+                {
+                    var p = toolArgs.TryGetValue("path", out var pEl) ? pEl.GetString() : null;
+                    var id = toolArgs.TryGetValue("id", out var idEl) ? idEl.GetString() : null;
+                    var preview = toolArgs.TryGetValue("preview_lines", out var plEl) ? plEl.GetInt32() : 5;
+                    return Task.FromResult(storage.GetConcept(tempRoot, p ?? id, mode: "outline", previewLines: preview));
+                }
+
+                var subdir = toolArgs.TryGetValue("subdir", out var sEl) ? sEl.GetString() : null;
+                var q = toolArgs.TryGetValue("query", out var qEl) ? qEl.GetString() : null;
+                var lim = toolArgs.TryGetValue("limit", out var lEl) ? lEl.GetInt32() : 200;
+                var incFields = toolArgs.TryGetValue("include_fields", out var fEl) && fEl.GetBoolean();
+                JsonElement? whereJson = toolArgs.TryGetValue("where", out var wEl) ? wEl : null;
+                return Task.FromResult(storage.ListKnowledgeFiles(
+                    tempRoot,
+                    subdir,
+                    null,
+                    query: q,
+                    limit: lim,
+                    includeFields: incFields,
+                    whereJson: whereJson));
+            }
 
             var gql = """
                 {
                   knowledge {
                     concepts(
                       facet: "project",
-                      includeFields: true,
                       where: {
                         or: [
-                          { type: { eq: "Project" }, field: { key: "state", eq: "archived" } },
-                          { type: { eq: "ADR" }, not: { status: { eq: "deprecated" } } }
+                          {
+                            type: { eq: "Project" },
+                            fields: [
+                              { key: "archived", eq: true },
+                              { key: "priority", eq: 1 }
+                            ]
+                          },
+                          { type: { eq: "ADR" }, not: { status: { eq: DEPRECATED } } }
                         ]
                       },
                       first: 10
@@ -124,11 +155,30 @@ public sealed class GraphQlKnowledgeHotRouteTests
                         type
                         title
                         status
+                        trust
+                        tags
                         outDegree
                         inDegree
-                        fields { key value }
+                        priority: field(key: "priority")
+                        archived: field(key: "archived")
+                        fields { key value valueKind }
+                        outgoing(includeFacets: true) { target targetKind kind field }
                         anchor { wire file }
                       }
+                    }
+                    concept(id: "adr/001", facet: "project") {
+                      id
+                      path
+                      type
+                      title
+                      status
+                      trust
+                      tags
+                      outDegree
+                      inDegree
+                      outgoing { target targetKind kind field targetType title anchor { wire } }
+                      sections { id title lineCount }
+                      anchor { wire file }
                     }
                   }
                 }
@@ -146,23 +196,7 @@ public sealed class GraphQlKnowledgeHotRouteTests
                     Session = new SessionContext(),
                     DocStore = new DocumentBufferStore(),
                     Settings = new CdpSettings(),
-                    DispatchToolAsync = (toolName, toolArgs, _) =>
-                    {
-                        dispatchedTool = toolName;
-                        var subdir = toolArgs.TryGetValue("subdir", out var sEl) ? sEl.GetString() : null;
-                        var q = toolArgs.TryGetValue("query", out var qEl) ? qEl.GetString() : null;
-                        var lim = toolArgs.TryGetValue("limit", out var lEl) ? lEl.GetInt32() : 200;
-                        var incFields = toolArgs.TryGetValue("include_fields", out var fEl) && fEl.GetBoolean();
-                        JsonElement? whereJson = toolArgs.TryGetValue("where", out var wEl) ? wEl : null;
-                        return Task.FromResult(storage.ListKnowledgeFiles(
-                            tempRoot,
-                            subdir,
-                            null,
-                            query: q,
-                            limit: lim,
-                            includeFields: incFields,
-                            whereJson: whereJson));
-                    }
+                    DispatchToolAsync = Dispatch
                 })
                 .Build();
 
@@ -177,12 +211,10 @@ public sealed class GraphQlKnowledgeHotRouteTests
             Assert.False(
                 doc.RootElement.TryGetProperty("errors", out var errs) && errs.GetArrayLength() > 0,
                 json);
-            Assert.Equal("memory_project_kb_list", dispatchedTool);
+            Assert.False(string.IsNullOrWhiteSpace(dispatchedTool));
 
-            var concepts = doc.RootElement
-                .GetProperty("data")
-                .GetProperty("knowledge")
-                .GetProperty("concepts");
+            var knowledgeEl = doc.RootElement.GetProperty("data").GetProperty("knowledge");
+            var concepts = knowledgeEl.GetProperty("concepts");
 
             Assert.Equal(2, concepts.GetProperty("totalCount").GetInt32());
             Assert.Equal("project", concepts.GetProperty("facet").GetString());
@@ -190,13 +222,55 @@ public sealed class GraphQlKnowledgeHotRouteTests
             var nodes = concepts.GetProperty("nodes").EnumerateArray().ToArray();
             Assert.Equal(2, nodes.Length);
             Assert.Equal("adr/001", nodes[0].GetProperty("id").GetString());
+            Assert.Equal("STABLE", nodes[0].GetProperty("status").GetString());
+            Assert.Equal("UNVERIFIED", nodes[0].GetProperty("trust").GetString());
             Assert.Equal(1, nodes[0].GetProperty("outDegree").GetInt32());
             Assert.Equal("adr/001.md", nodes[0].GetProperty("anchor").GetProperty("file").GetString());
+            Assert.Contains(nodes[0].GetProperty("tags").EnumerateArray(), t => t.GetString() == "okf");
 
-            Assert.Equal("projects/archived-proj/README", nodes[1].GetProperty("id").GetString());
+            var archivedNode = nodes[1];
+            Assert.Equal("projects/archived-proj/README", archivedNode.GetProperty("id").GetString());
+            Assert.Equal(1, archivedNode.GetProperty("priority").GetInt64());
+            Assert.True(archivedNode.GetProperty("archived").GetBoolean());
             Assert.Contains(
-                nodes[1].GetProperty("fields").EnumerateArray(),
-                f => f.GetProperty("key").GetString() == "state" && f.GetProperty("value").GetString() == "archived");
+                archivedNode.GetProperty("fields").EnumerateArray(),
+                f => f.GetProperty("key").GetString() == "priority"
+                    && f.GetProperty("value").ValueKind == JsonValueKind.Number
+                    && f.GetProperty("value").GetInt64() == 1
+                    && f.GetProperty("valueKind").GetString() == "NUMBER");
+            Assert.Contains(
+                archivedNode.GetProperty("outgoing").EnumerateArray(),
+                e => e.GetProperty("kind").GetString() == "HAS_FACET"
+                    && e.GetProperty("field").GetString() == "project"
+                    && e.GetProperty("targetKind").GetString() == "FACET");
+
+            var detail = knowledgeEl.GetProperty("concept");
+            Assert.Equal("adr/001", detail.GetProperty("id").GetString());
+            Assert.Equal("STABLE", detail.GetProperty("status").GetString());
+            Assert.Contains(
+                detail.GetProperty("outgoing").EnumerateArray(),
+                e => e.GetProperty("target").GetString() == "projects/active-proj/README"
+                    && e.GetProperty("kind").GetString() == "MARKDOWN_LINK"
+                    && e.GetProperty("targetKind").GetString() == "CONCEPT");
+            Assert.Contains(
+                detail.GetProperty("sections").EnumerateArray(),
+                s => s.GetProperty("title").GetString() == "Context");
+
+            // Voyager must inspect INPUT_OBJECT, ENUM, and OBJECT types without type_not_found.
+            var inputFrame = JsonSerializer.SerializeToElement(
+                GraphQlAgentVoyager.FrameForExecutor(executor, "KnowledgeConceptFilterInput"));
+            Assert.True(inputFrame.GetProperty("ok").GetBoolean());
+            Assert.Equal("INPUT_OBJECT", inputFrame.GetProperty("kind").GetString());
+
+            var enumFrame = JsonSerializer.SerializeToElement(
+                GraphQlAgentVoyager.FrameForExecutor(executor, "BundleEdgeKind"));
+            Assert.True(enumFrame.GetProperty("ok").GetBoolean());
+            Assert.Equal("ENUM", enumFrame.GetProperty("kind").GetString());
+
+            var objFrame = JsonSerializer.SerializeToElement(
+                GraphQlAgentVoyager.FrameForExecutor(executor, "KnowledgeConcept"));
+            Assert.True(objFrame.GetProperty("ok").GetBoolean());
+            Assert.Equal("OBJECT", objFrame.GetProperty("kind").GetString());
         }
         finally
         {

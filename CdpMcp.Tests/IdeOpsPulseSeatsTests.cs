@@ -21,6 +21,20 @@ public sealed class IdeOpsPulseSeatsTests
         Assert.Equal(IdeDeploy.ReleaseTarget, IdeOpsPulse.SiblingRootForSeat("other"));
     }
 
+    [Fact]
+    public void SiblingRootForInstall_pairs_service_slots_with_service_root()
+    {
+        Assert.Equal(
+            IdeDeploy.ServiceTarget,
+            IdeOpsPulse.SiblingRootForInstall("other", @"D:\cdp-service.staging\20261213-204028_abc"));
+        Assert.Equal(
+            IdeDeploy.ServiceTarget,
+            IdeOpsPulse.SiblingRootForInstall("other", IdeDeploy.ServiceTarget));
+        Assert.Equal(
+            IdeDeploy.DebugTarget,
+            IdeOpsPulse.SiblingRootForInstall("cdp", IdeDeploy.ReleaseTarget));
+    }
+
     [Theory]
     [InlineData("0.5.409+d9ce1329b312", "d9ce1329b312")]
     [InlineData("0.2.0+abc123", "abc123")]

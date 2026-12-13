@@ -1,8 +1,10 @@
 #nullable enable
 using System.Globalization;
 using System.Text.Json;
+using AgentNotes.Modeling;
 using Cdp.ScriptableIde;
 using HotChocolate;
+using OpenKnowledgeFormat;
 
 namespace CdpMcp.GraphQl;
 
@@ -50,6 +52,16 @@ internal sealed class KnowledgeReadQuery
         return DispatchAsync("memory_world_kb_list", "knowledge_list/v0", args, ct);
     }
 
+    static readonly string[] AllFacets = ["world", "project", "skill"];
+
+    static string FacetKbTool(string facet, string op) => facet switch
+    {
+        "world" => $"memory_world_{op}",
+        "project" => $"memory_project_{op}",
+        "skill" => $"memory_skill_{op}",
+        _ => throw new GraphQLException($"unsupported_facet: '{facet}'. Expected world | project | skill | all.")
+    };
+
     /// <summary>Typed OKF bundle graph query with recursive boolean where-filter (AND/OR/NOT over any YAML field and edges).</summary>
     public async Task<KnowledgeConceptConnection> Concepts(
         KnowledgeConceptFilterInput? where = null,
@@ -61,18 +73,48 @@ internal sealed class KnowledgeReadQuery
         CancellationToken ct = default)
     {
         var normFacet = string.IsNullOrWhiteSpace(facet) ? "world" : facet.Trim().ToLowerInvariant();
-        var toolName = normFacet switch
-        {
-            "world" => "memory_world_kb_list",
-            "project" => "memory_project_kb_list",
-            "skill" => "memory_skill_kb_list",
-            _ => throw new GraphQLException($"unsupported_facet: '{facet}'. Expected world | project | skill.")
-        };
-
         if (_call.DispatchToolAsync is null)
-            throw new GraphQLException($"dispatch_unavailable: need DispatchToolAsync for {toolName}");
+            throw new GraphQLException("dispatch_unavailable: need DispatchToolAsync for knowledge.concepts");
 
         var clampedFirst = Math.Clamp(first, 1, 500);
+        if (normFacet == "all")
+        {
+            var merged = new List<KnowledgeConcept>();
+            var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var totalSum = 0;
+            string? cacheNote = null;
+
+            foreach (var f in AllFacets)
+            {
+                var part = await ConceptsForSingleFacetAsync(f, where, query, subdir, includeFields, clampedFirst, ct)
+                    .ConfigureAwait(false);
+                totalSum += part.TotalCount;
+                cacheNote ??= part.Cache;
+                foreach (var n in part.Nodes)
+                {
+                    if (seenIds.Add(n.Id))
+                        merged.Add(n);
+                }
+            }
+
+            var sliced = merged.Take(clampedFirst).ToList();
+            return new KnowledgeConceptConnection(totalSum, sliced.Count, cacheNote, "all", sliced);
+        }
+
+        return await ConceptsForSingleFacetAsync(normFacet, where, query, subdir, includeFields, clampedFirst, ct)
+            .ConfigureAwait(false);
+    }
+
+    async Task<KnowledgeConceptConnection> ConceptsForSingleFacetAsync(
+        string normFacet,
+        KnowledgeConceptFilterInput? where,
+        string? query,
+        string? subdir,
+        bool includeFields,
+        int clampedFirst,
+        CancellationToken ct)
+    {
+        var toolName = FacetKbTool(normFacet, "kb_list");
         var args = new Dictionary<string, JsonElement>(StringComparer.Ordinal)
         {
             ["limit"] = JsonSerializer.SerializeToElement(clampedFirst),
@@ -97,7 +139,7 @@ internal sealed class KnowledgeReadQuery
         string json;
         try
         {
-            json = await _call.DispatchToolAsync(toolName, args, ct).ConfigureAwait(false);
+            json = await _call.DispatchToolAsync!(toolName, args, ct).ConfigureAwait(false);
         }
         catch (ArgumentException ex)
         {
@@ -118,7 +160,7 @@ internal sealed class KnowledgeReadQuery
             ? cacheEl.GetString()
             : null;
 
-        var nodes = new List<KnowledgeConceptNode>();
+        var nodes = new List<KnowledgeConcept>();
         if (root.TryGetProperty("files", out var filesEl) && filesEl.ValueKind == JsonValueKind.Array)
         {
             foreach (var item in filesEl.EnumerateArray())
@@ -128,50 +170,38 @@ internal sealed class KnowledgeReadQuery
                 var type = OptStr(item, "type") ?? "Concept";
                 var title = OptStr(item, "title") ?? id;
                 var description = OptStr(item, "description");
-                var status = OptStr(item, "status") ?? "stable";
-                var trust = OptStr(item, "trust") ?? "Unverified";
-                var contour = OptStr(item, "contour");
-                var domain = OptStr(item, "domain");
-                var world = OptStr(item, "world");
-                var layer = OptStr(item, "layer");
-                var scope = OptStr(item, "scope");
-                var project = OptStr(item, "project");
-                var epistemic = OptStr(item, "epistemic");
+                var status = ParseStatus(OptStr(item, "status"));
+                var trust = ParseTrust(OptStr(item, "trust"));
+                var tags = ExtractStringArray(item, "tags");
                 var outDeg = item.TryGetProperty("out_degree", out var od) && od.TryGetInt32(out var odVal) ? odVal : 0;
                 var inDeg = item.TryGetProperty("in_degree", out var idg) && idg.TryGetInt32(out var idVal) ? idVal : 0;
 
-                var fields = new List<KnowledgeFieldEntry>();
-                if (item.TryGetProperty("fields", out var fieldsEl) && fieldsEl.ValueKind == JsonValueKind.Object)
-                {
-                    foreach (var prop in fieldsEl.EnumerateObject())
-                    {
-                        fields.Add(new KnowledgeFieldEntry(prop.Name, FormatFieldValue(prop.Value)));
-                    }
-                }
+                var fields = ExtractFieldEntries(item, "fields");
+                var facetEdges = BuildFacetEdgesFromListItem(item, type, status, trust, fields);
 
                 var anchor = !string.IsNullOrWhiteSpace(path)
                     ? Anchor.File(path)
                     : Anchor.File(id + ".md");
 
-                nodes.Add(new KnowledgeConceptNode(
+                var capturedPath = string.IsNullOrWhiteSpace(path) ? null : path;
+                var capturedId = string.IsNullOrWhiteSpace(id) ? null : id;
+
+                nodes.Add(new KnowledgeConcept(
                     id,
                     path,
+                    normFacet,
                     type,
                     title,
                     description,
                     status,
                     trust,
-                    contour,
-                    domain,
-                    world,
-                    layer,
-                    scope,
-                    project,
-                    epistemic,
+                    tags,
                     outDeg,
                     inDeg,
                     fields,
-                    anchor));
+                    facetEdges,
+                    anchor,
+                    detailLoader: token => LoadDetailSnapshotAsync(normFacet, capturedPath, capturedId, 5, token)));
             }
         }
 
@@ -181,21 +211,458 @@ internal sealed class KnowledgeReadQuery
         return new KnowledgeConceptConnection(total, returned, cache, normFacet, nodes);
     }
 
+    /// <summary>Typed single OKF concept vertex in G = (V, E, L) with frontmatter fields, labeled edges, and sections (reuses memory_*_kb_get).</summary>
+    public async Task<KnowledgeConcept> Concept(
+        string? path = null,
+        string? id = null,
+        string facet = "world",
+        int previewLines = 5,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(path) && string.IsNullOrWhiteSpace(id))
+            throw new GraphQLException("path_or_id_required: specify path or id for knowledge.concept.");
+
+        if (_call.DispatchToolAsync is null)
+            throw new GraphQLException("dispatch_unavailable: need DispatchToolAsync for knowledge.concept");
+
+        var normFacet = string.IsNullOrWhiteSpace(facet) ? "world" : facet.Trim().ToLowerInvariant();
+        var clampedPreview = Math.Clamp(previewLines, 1, 40);
+
+        if (normFacet == "all")
+        {
+            Exception? lastMiss = null;
+            foreach (var f in AllFacets)
+            {
+                try
+                {
+                    return await ConceptForSingleFacetAsync(f, path, id, clampedPreview, ct).ConfigureAwait(false);
+                }
+                catch (GraphQLException ex) when (IsRecoverableFacetMiss(ex.Message))
+                {
+                    lastMiss = ex;
+                }
+                catch (ArgumentException ex) when (IsRecoverableFacetMiss(ex.Message))
+                {
+                    lastMiss = ex;
+                }
+                catch (FileNotFoundException ex)
+                {
+                    lastMiss = ex;
+                }
+            }
+
+            throw new GraphQLException($"concept_not_found: '{path ?? id}' not found in world, project, or skill ({lastMiss?.Message}).");
+        }
+
+        return await ConceptForSingleFacetAsync(normFacet, path, id, clampedPreview, ct).ConfigureAwait(false);
+    }
+
+    async Task<KnowledgeConceptDetailSnapshot> LoadDetailSnapshotAsync(
+        string normFacet,
+        string? path,
+        string? id,
+        int previewLines,
+        CancellationToken ct)
+    {
+        using var doc = await FetchOutlineJsonAsync(normFacet, path, id, previewLines, ct).ConfigureAwait(false);
+        return ParseDetailSnapshot(doc.RootElement);
+    }
+
+    async Task<KnowledgeConcept> ConceptForSingleFacetAsync(
+        string normFacet,
+        string? path,
+        string? id,
+        int clampedPreview,
+        CancellationToken ct)
+    {
+        using var doc = await FetchOutlineJsonAsync(normFacet, path, id, clampedPreview, ct).ConfigureAwait(false);
+        var root = doc.RootElement;
+
+        var filePath = OptStr(root, "file_path") ?? (path?.Trim() ?? "");
+        var fm = root.TryGetProperty("frontmatter", out var fmEl) && fmEl.ValueKind == JsonValueKind.Object
+            ? fmEl
+            : default;
+
+        var snap = ParseDetailSnapshot(root);
+
+        var graphEl = root.TryGetProperty("graph", out var gEl) && gEl.ValueKind == JsonValueKind.Object
+            ? gEl
+            : default;
+
+        var conceptId = (graphEl.ValueKind == JsonValueKind.Object ? OptStr(graphEl, "concept_id") : null)
+            ?? DeriveConceptId(filePath);
+        var type = (fm.ValueKind == JsonValueKind.Object ? OptStr(fm, "type") : null) ?? "Concept";
+        var title = (fm.ValueKind == JsonValueKind.Object ? OptStr(fm, "title") : null) ?? conceptId;
+        var description = fm.ValueKind == JsonValueKind.Object ? OptStr(fm, "description") : null;
+        var status = ParseStatus(fm.ValueKind == JsonValueKind.Object ? OptStr(fm, "status") : null);
+        var trust = ParseTrust(fm.ValueKind == JsonValueKind.Object ? OptStr(fm, "trust") : null);
+
+        var anchor = Anchor.File(string.IsNullOrWhiteSpace(filePath) ? conceptId + ".md" : filePath);
+
+        return new KnowledgeConcept(
+            conceptId,
+            filePath,
+            normFacet,
+            type,
+            title,
+            description,
+            status,
+            trust,
+            snap.Tags,
+            snap.SemanticOutgoing.Count,
+            snap.SemanticIncoming.Count,
+            snap.Fields,
+            snap.FacetEdges,
+            anchor,
+            snap.SemanticOutgoing,
+            snap.SemanticIncoming,
+            snap.SectionIds,
+            snap.Sections);
+    }
+
+    async Task<JsonDocument> FetchOutlineJsonAsync(
+        string normFacet,
+        string? path,
+        string? id,
+        int clampedPreview,
+        CancellationToken ct)
+    {
+        var toolName = FacetKbTool(normFacet, "kb_get");
+        var args = new Dictionary<string, JsonElement>(StringComparer.Ordinal)
+        {
+            ["mode"] = JsonSerializer.SerializeToElement("outline"),
+            ["preview_lines"] = JsonSerializer.SerializeToElement(clampedPreview),
+        };
+
+        if (!string.IsNullOrWhiteSpace(path))
+            args["path"] = JsonSerializer.SerializeToElement(path.Trim());
+        if (!string.IsNullOrWhiteSpace(id))
+            args["id"] = JsonSerializer.SerializeToElement(id.Trim());
+
+        string json;
+        try
+        {
+            json = await _call.DispatchToolAsync!(toolName, args, ct).ConfigureAwait(false);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new GraphQLException($"invalid_concept_ref: {ex.Message}");
+        }
+        catch (FileNotFoundException ex)
+        {
+            throw new GraphQLException($"concept_not_found: {ex.Message}");
+        }
+
+        var doc = JsonDocument.Parse(json);
+        if (doc.RootElement.TryGetProperty("ok", out var okEl) && okEl.ValueKind == JsonValueKind.False)
+        {
+            var err = OptStr(doc.RootElement, "error") ?? "concept_failed";
+            doc.Dispose();
+            throw new GraphQLException($"{err}: {toolName} failed");
+        }
+
+        return doc;
+    }
+
+    static KnowledgeConceptDetailSnapshot ParseDetailSnapshot(JsonElement root)
+    {
+        var fm = root.TryGetProperty("frontmatter", out var fmEl) && fmEl.ValueKind == JsonValueKind.Object
+            ? fmEl
+            : default;
+
+        var fields = fm.ValueKind == JsonValueKind.Object
+            ? ExtractFieldEntries(root, "frontmatter")
+            : new List<KnowledgeFieldEntry>();
+
+        var tags = fm.ValueKind == JsonValueKind.Object
+            ? ExtractStringArray(fm, "tags")
+            : Array.Empty<string>();
+
+        var graphEl = root.TryGetProperty("graph", out var gEl) && gEl.ValueKind == JsonValueKind.Object
+            ? gEl
+            : default;
+
+        var sectionIds = new List<string>();
+        if (root.TryGetProperty("section_ids", out var sIdsEl) && sIdsEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var s in sIdsEl.EnumerateArray())
+            {
+                if (s.ValueKind == JsonValueKind.String && s.GetString() is { Length: > 0 } sid)
+                    sectionIds.Add(sid);
+            }
+        }
+
+        var sections = new List<KnowledgeSectionNode>();
+        if (root.TryGetProperty("sections", out var secsEl) && secsEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var s in secsEl.EnumerateArray())
+            {
+                var sid = OptStr(s, "id") ?? "";
+                var stitle = OptStr(s, "title");
+                var preview = OptStr(s, "preview");
+                var lc = s.TryGetProperty("line_count", out var lcEl) && lcEl.TryGetInt32(out var lcVal) ? lcVal : 0;
+                sections.Add(new KnowledgeSectionNode(sid, stitle, preview, lc));
+            }
+        }
+
+        var outgoing = graphEl.ValueKind == JsonValueKind.Object
+            ? ParseEdges(graphEl, "outgoing", "to", "to_kind", "to_type", "to_title")
+            : new List<KnowledgeEdge>();
+        var incoming = graphEl.ValueKind == JsonValueKind.Object
+            ? ParseEdges(graphEl, "incoming", "from", "from_kind", "from_type", "from_title")
+            : new List<KnowledgeEdge>();
+
+        var facetEdges = BuildFacetEdgesFromFields(fields);
+
+        return new KnowledgeConceptDetailSnapshot(
+            tags,
+            fields,
+            facetEdges,
+            outgoing,
+            incoming,
+            sectionIds,
+            sections);
+    }
+
+    static bool IsRecoverableFacetMiss(string message) =>
+        message.Contains("outside", StringComparison.OrdinalIgnoreCase)
+        || message.Contains("not found", StringComparison.OrdinalIgnoreCase)
+        || message.Contains("file_not_found", StringComparison.OrdinalIgnoreCase)
+        || message.Contains("concept_not_found", StringComparison.OrdinalIgnoreCase);
+
+    static string DeriveConceptId(string filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath))
+            return "";
+        var clean = filePath.Replace('\\', '/').TrimStart('/');
+        return clean.EndsWith(".md", StringComparison.OrdinalIgnoreCase)
+            ? clean[..^3]
+            : clean;
+    }
+
+    static LifecycleStatus ParseStatus(string? raw) =>
+        !string.IsNullOrWhiteSpace(raw) && Enum.TryParse<LifecycleStatus>(raw.Trim(), ignoreCase: true, out var st)
+            ? st
+            : LifecycleStatus.Unknown;
+
+    static TrustTier ParseTrust(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return TrustTier.Unverified;
+        var norm = raw.Trim().Replace("-", "", StringComparison.Ordinal).Replace("_", "", StringComparison.Ordinal);
+        return Enum.TryParse<TrustTier>(norm, ignoreCase: true, out var tr)
+            ? tr
+            : TrustTier.Unverified;
+    }
+
+    static BundleEdgeKind ParseEdgeKind(string? raw)
+    {
+        var parsed = BundleEdgeKindModule.parse(raw);
+        return parsed is not null ? parsed.Value : BundleEdgeKind.MarkdownLink;
+    }
+
+    static KnowledgeNodeKind ParseNodeKind(string? rawKind, string target, string? nodeType)
+    {
+        if (!string.IsNullOrWhiteSpace(rawKind)
+            && Enum.TryParse<KnowledgeNodeKind>(rawKind.Trim(), ignoreCase: true, out var parsed))
+        {
+            return parsed;
+        }
+        if (target.StartsWith("missing:", StringComparison.OrdinalIgnoreCase))
+            return KnowledgeNodeKind.Missing;
+        if (target.Contains("://", StringComparison.Ordinal) || target.StartsWith("//", StringComparison.Ordinal))
+            return KnowledgeNodeKind.External;
+        if (nodeType is not null)
+            return KnowledgeNodeKind.Concept;
+        return KnowledgeNodeKind.Reserved;
+    }
+
+    static string[] ExtractStringArray(JsonElement obj, string propName)
+    {
+        if (!obj.TryGetProperty(propName, out var arr) || arr.ValueKind != JsonValueKind.Array)
+            return [];
+        var list = new List<string>();
+        foreach (var item in arr.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.String && item.GetString() is { Length: > 0 } s)
+                list.Add(s);
+        }
+        return list.ToArray();
+    }
+
+    static List<KnowledgeFieldEntry> ExtractFieldEntries(JsonElement container, string propName)
+    {
+        var fields = new List<KnowledgeFieldEntry>();
+        if (container.TryGetProperty(propName, out var fieldsEl) && fieldsEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in fieldsEl.EnumerateObject())
+            {
+                var (val, kind) = ConvertJsonValue(prop.Value);
+                fields.Add(new KnowledgeFieldEntry(prop.Name, val, kind));
+            }
+        }
+        return fields;
+    }
+
+    static readonly string[] KnownFacetKeys =
+    [
+        "type", "status", "trust", "domain", "world", "contour", "layer", "scope", "project", "epistemic"
+    ];
+
+    static List<KnowledgeEdge> BuildFacetEdgesFromListItem(
+        JsonElement item,
+        string type,
+        LifecycleStatus status,
+        TrustTier trust,
+        IReadOnlyList<KnowledgeFieldEntry> fields)
+    {
+        var edges = new List<KnowledgeEdge>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void AddFacet(string key, string? val)
+        {
+            if (string.IsNullOrWhiteSpace(val))
+                return;
+            var clean = val.Trim();
+            var target = $"{key}:{clean}";
+            if (seen.Add(target))
+                edges.Add(new KnowledgeEdge(target, KnowledgeNodeKind.Facet, BundleEdgeKind.HasFacet, key, null, clean, null));
+        }
+
+        AddFacet("type", type);
+        AddFacet("status", status.ToString().ToLowerInvariant());
+        AddFacet("trust", trust.ToString());
+
+        foreach (var key in KnownFacetKeys)
+        {
+            if (key is "type" or "status" or "trust")
+                continue;
+            AddFacet(key, OptStr(item, key));
+        }
+
+        AppendFieldFacetEdges(fields, AddFacet);
+        return edges;
+    }
+
+    static List<KnowledgeEdge> BuildFacetEdgesFromFields(IReadOnlyList<KnowledgeFieldEntry> fields)
+    {
+        var edges = new List<KnowledgeEdge>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void AddFacet(string key, string? val)
+        {
+            if (string.IsNullOrWhiteSpace(val))
+                return;
+            var clean = val.Trim();
+            var target = $"{key}:{clean}";
+            if (seen.Add(target))
+                edges.Add(new KnowledgeEdge(target, KnowledgeNodeKind.Facet, BundleEdgeKind.HasFacet, key, null, clean, null));
+        }
+
+        AppendFieldFacetEdges(fields, AddFacet);
+        return edges;
+    }
+
+    static void AppendFieldFacetEdges(IReadOnlyList<KnowledgeFieldEntry> fields, Action<string, string?> addFacet)
+    {
+        foreach (var f in fields)
+        {
+            var key = f.Key.Trim().ToLowerInvariant();
+            if (key is "id" or "path" or "title" or "description" or "tag" or "tags" || key.Contains('.', StringComparison.Ordinal))
+                continue;
+
+            if (f.Value is not { } je)
+                continue;
+
+            switch (je.ValueKind)
+            {
+                case JsonValueKind.String:
+                    if (je.GetString() is { Length: > 0 and <= 128 } s)
+                        addFacet(key, s);
+                    break;
+                case JsonValueKind.True:
+                    addFacet(key, "true");
+                    break;
+                case JsonValueKind.False:
+                    addFacet(key, "false");
+                    break;
+                case JsonValueKind.Number:
+                    addFacet(key, je.GetRawText());
+                    break;
+                case JsonValueKind.Array:
+                    foreach (var item in je.EnumerateArray())
+                    {
+                        if (item.ValueKind == JsonValueKind.String
+                            && item.GetString() is { Length: > 0 and <= 128 } ls)
+                        {
+                            addFacet(key, ls);
+                        }
+                    }
+                    break;
+            }
+        }
+    }
+
+    static List<KnowledgeEdge> ParseEdges(
+        JsonElement graphEl,
+        string arrayProp,
+        string targetProp,
+        string nodeKindProp,
+        string typeProp,
+        string titleProp)
+    {
+        var list = new List<KnowledgeEdge>();
+        if (!graphEl.TryGetProperty(arrayProp, out var arrEl) || arrEl.ValueKind != JsonValueKind.Array)
+            return list;
+
+        foreach (var item in arrEl.EnumerateArray())
+        {
+            var target = OptStr(item, targetProp) ?? "";
+            var kind = ParseEdgeKind(OptStr(item, "kind"));
+            var field = OptStr(item, "field");
+            var nodeType = OptStr(item, typeProp);
+            var targetKind = ParseNodeKind(OptStr(item, nodeKindProp), target, nodeType);
+            var title = OptStr(item, titleProp);
+            var anchor = TryEdgeAnchor(target, targetKind, nodeType);
+            list.Add(new KnowledgeEdge(target, targetKind, kind, field, nodeType, title, anchor));
+        }
+
+        return list;
+    }
+
+    static Anchor? TryEdgeAnchor(string target, KnowledgeNodeKind targetKind, string? nodeType)
+    {
+        if (string.IsNullOrWhiteSpace(target))
+            return null;
+        if (targetKind is KnowledgeNodeKind.External or KnowledgeNodeKind.Missing or KnowledgeNodeKind.Facet)
+            return null;
+        if (targetKind == KnowledgeNodeKind.Concept || nodeType is not null)
+        {
+            var rel = target.EndsWith(".md", StringComparison.OrdinalIgnoreCase) ? target : target + ".md";
+            return Anchor.File(rel);
+        }
+        if (targetKind == KnowledgeNodeKind.Reserved
+            && (target.Contains('/', StringComparison.Ordinal) || target.EndsWith(".md", StringComparison.OrdinalIgnoreCase)))
+        {
+            return Anchor.File(target);
+        }
+        return null;
+    }
+
     static string? OptStr(JsonElement obj, string prop) =>
         obj.TryGetProperty(prop, out var el) && el.ValueKind == JsonValueKind.String
             ? el.GetString()
             : null;
 
-    static string? FormatFieldValue(JsonElement el) => el.ValueKind switch
+    static (JsonElement? Value, KnowledgeValueKind Kind) ConvertJsonValue(JsonElement el) => el.ValueKind switch
     {
-        JsonValueKind.Null or JsonValueKind.Undefined => null,
-        JsonValueKind.String => el.GetString(),
-        JsonValueKind.True => "true",
-        JsonValueKind.False => "false",
-        JsonValueKind.Number => el.TryGetInt64(out var l)
-            ? l.ToString(CultureInfo.InvariantCulture)
-            : el.GetDouble().ToString(CultureInfo.InvariantCulture),
-        _ => el.GetRawText()
+        JsonValueKind.Null or JsonValueKind.Undefined => (null, KnowledgeValueKind.Null),
+        JsonValueKind.String => (el.Clone(), KnowledgeValueKind.String),
+        JsonValueKind.True or JsonValueKind.False => (el.Clone(), KnowledgeValueKind.Boolean),
+        JsonValueKind.Number => (el.Clone(), KnowledgeValueKind.Number),
+        JsonValueKind.Array => (el.Clone(), KnowledgeValueKind.Array),
+        JsonValueKind.Object => (el.Clone(), KnowledgeValueKind.Object),
+        _ => (el.Clone(), KnowledgeValueKind.String)
     };
 
     public Task<EngineEnvelopeNode> Definition(
