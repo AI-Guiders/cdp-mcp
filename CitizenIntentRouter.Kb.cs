@@ -219,7 +219,11 @@ internal static partial class CitizenIntentRouter
             || n.StartsWith("personal/", StringComparison.OrdinalIgnoreCase))
             return Cdp.Core.CdpDomains.MemoryProject;
         if (n.StartsWith("worlds/", StringComparison.OrdinalIgnoreCase)
-            || n.StartsWith("META/", StringComparison.OrdinalIgnoreCase))
+            || n.StartsWith("META/", StringComparison.OrdinalIgnoreCase)
+            || n.StartsWith("adr/", StringComparison.OrdinalIgnoreCase)
+            || n.StartsWith("ideas/", StringComparison.OrdinalIgnoreCase)
+            || n.StartsWith("onboarding/", StringComparison.OrdinalIgnoreCase)
+            || n.StartsWith("language/", StringComparison.OrdinalIgnoreCase))
             return Cdp.Core.CdpDomains.MemoryWorld;
         return null;
     }
@@ -237,6 +241,10 @@ internal static partial class CitizenIntentRouter
             || n.StartsWith("worlds/", StringComparison.OrdinalIgnoreCase)
             || n.StartsWith("domains/", StringComparison.OrdinalIgnoreCase)
             || n.StartsWith("META/", StringComparison.OrdinalIgnoreCase)
+            || n.StartsWith("adr/", StringComparison.OrdinalIgnoreCase)
+            || n.StartsWith("ideas/", StringComparison.OrdinalIgnoreCase)
+            || n.StartsWith("onboarding/", StringComparison.OrdinalIgnoreCase)
+            || n.StartsWith("language/", StringComparison.OrdinalIgnoreCase)
             || n.StartsWith("work/", StringComparison.OrdinalIgnoreCase);
     }
 

@@ -31,6 +31,9 @@ internal sealed class KnowledgeReadQueryType : ObjectType<KnowledgeReadQuery>
             .Field("tags")
             .Argument("query", a => a.Type<StringType>())
             .Argument("mode", a => a.Type<StringType>().DefaultValue("inventory"))
+            .Argument("tag", a => a.Type<StringType>())
+            .Argument("subdir", a => a.Type<StringType>())
+            .Argument("limit", a => a.Type<IntType>().DefaultValue(50))
             .Type<ObjectType<EngineEnvelopeNode>>()
             .Resolve(async ctx =>
             {
@@ -38,11 +41,15 @@ internal sealed class KnowledgeReadQueryType : ObjectType<KnowledgeReadQuery>
                 return await parent.Tags(
                     ctx.ArgumentValue<string?>("query"),
                     ctx.ArgumentValue<string>("mode"),
+                    ctx.ArgumentValue<string?>("tag"),
+                    ctx.ArgumentValue<string?>("subdir"),
+                    ctx.ArgumentValue<int>("limit"),
                     ctx.RequestAborted).ConfigureAwait(false);
             });
 
         descriptor
             .Field("read")
+            .Description("Legacy raw JSON wrapper over memory_world_kb_get; prefer knowledge.concept.")
             .Argument("path", a => a.Type<NonNullType<StringType>>())
             .Argument("mode", a => a.Type<StringType>().DefaultValue("full"))
             .Type<ObjectType<EngineEnvelopeNode>>()
@@ -57,6 +64,7 @@ internal sealed class KnowledgeReadQueryType : ObjectType<KnowledgeReadQuery>
 
         descriptor
             .Field("list")
+            .Description("Legacy raw JSON wrapper over memory_world_kb_list; prefer knowledge.concepts.")
             .Argument("subdir", a => a.Type<StringType>())
             .Type<ObjectType<EngineEnvelopeNode>>()
             .Resolve(async ctx =>
@@ -83,7 +91,8 @@ internal sealed class KnowledgeReadQueryType : ObjectType<KnowledgeReadQuery>
                 var nodesSel = ctx.Select("nodes");
                 var includeFields = ctx.ArgumentValue<bool>("includeFields")
                     || nodesSel.IsSelected("fields")
-                    || nodesSel.IsSelected("field");
+                    || nodesSel.IsSelected("field")
+                    || nodesSel.IsSelected("outgoing");
                 return await parent.Concepts(
                     ctx.ArgumentValue<KnowledgeConceptFilterInput?>("where"),
                     ctx.ArgumentValue<string?>("query"),

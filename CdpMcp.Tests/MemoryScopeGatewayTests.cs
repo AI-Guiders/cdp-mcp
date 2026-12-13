@@ -61,13 +61,16 @@ public sealed class MemoryScopeGatewayTests
     }
 
     [Fact]
-    public void List_inject_skips_dot_prefers_worlds()
+    public void List_without_subdir_injects_allowed_roots_without_forcing_worlds()
     {
         var gw = new MemoryScopeGateway("memory_world", ["worlds", "META", "."]);
         var args = gw.Apply(
             "kb_list",
             new Dictionary<string, JsonElement>());
-        Assert.Equal("worlds", args["subdir"].GetString());
+        Assert.False(args.ContainsKey("subdir"));
+        Assert.True(args.TryGetValue("allowed_roots", out var rootsEl));
+        var roots = rootsEl.EnumerateArray().Select(e => e.GetString()!).ToArray();
+        Assert.Equal(["worlds", "META", "."], roots);
     }
 
     [Fact]

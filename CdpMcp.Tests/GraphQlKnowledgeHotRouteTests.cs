@@ -278,4 +278,108 @@ public sealed class GraphQlKnowledgeHotRouteTests
                 Directory.Delete(tempRoot, recursive: true);
         }
     }
+
+    [Fact]
+    public async Task Concepts_outgoing_auto_enables_fields_and_facet_all_skips_subdir_misses()
+    {
+        var capturedIncludeFields = new List<bool>();
+        var worldGw = new CdpMcp.Backends.MemoryScopeGateway("memory_world", CdpSettings.DefaultWorldRoots);
+        var projectGw = new CdpMcp.Backends.MemoryScopeGateway("memory_project", CdpSettings.DefaultProjectRoots);
+        var skillGw = new CdpMcp.Backends.MemoryScopeGateway("memory_skill", CdpSettings.DefaultSkillRoots);
+
+        Task<string> Dispatch(string toolName, IReadOnlyDictionary<string, JsonElement> toolArgs, CancellationToken _)
+        {
+            var gw = toolName.StartsWith("memory_world_", StringComparison.Ordinal) ? worldGw
+                : toolName.StartsWith("memory_project_", StringComparison.Ordinal) ? projectGw
+                : skillGw;
+            var gated = gw.Apply("kb_list", toolArgs);
+            capturedIncludeFields.Add(gated.TryGetValue("include_fields", out var inc) && inc.GetBoolean());
+            return Task.FromResult("""
+                {
+                  "total": 1,
+                  "returned": 1,
+                  "cache": "hit",
+                  "files": [
+                    {
+                      "id": "adr/001",
+                      "path": "adr/001.md",
+                      "type": "ADR",
+                      "title": "ADR 001",
+                      "status": "stable",
+                      "trust": "Unverified",
+                      "tags": ["adr"],
+                      "fields": { "state": "active", "owner": "core" },
+                      "out_degree": 0,
+                      "in_degree": 0
+                    }
+                  ]
+                }
+                """);
+        }
+
+        var gql = """
+            {
+              knowledge {
+                concepts(facet: "all", subdir: "adr") {
+                  totalCount
+                  facet
+                  nodes {
+                    id
+                    outgoing(includeFacets: true, kinds: [HAS_FACET]) {
+                      target
+                      targetKind
+                      kind
+                      field
+                    }
+                  }
+                }
+              }
+            }
+            """;
+
+        var services = new ServiceCollection();
+        services.AddCdpGraphQl();
+        await using var sp = services.BuildServiceProvider();
+        var executor = await sp.GetRequiredService<IRequestExecutorManager>().GetExecutorAsync();
+
+        var request = OperationRequestBuilder.New()
+            .SetDocument(gql)
+            .SetGlobalState(CdpGraphQlCall.StateKey, new CdpGraphQlCall
+            {
+                Session = new SessionContext(),
+                DocStore = new DocumentBufferStore(),
+                Settings = new CdpSettings(),
+                DispatchToolAsync = Dispatch
+            })
+            .Build();
+
+        var result = await executor.ExecuteAsync(request);
+        var json = result.ToJson();
+        if (result is IAsyncDisposable asyncDisp)
+            await asyncDisp.DisposeAsync();
+        else if (result is IDisposable disp)
+            disp.Dispose();
+
+        using var doc = JsonDocument.Parse(json);
+        Assert.False(
+            doc.RootElement.TryGetProperty("errors", out var errs) && errs.GetArrayLength() > 0,
+            json);
+
+        Assert.Single(capturedIncludeFields);
+        Assert.True(capturedIncludeFields[0]);
+
+        var concepts = doc.RootElement.GetProperty("data").GetProperty("knowledge").GetProperty("concepts");
+        Assert.Equal("all", concepts.GetProperty("facet").GetString());
+        Assert.Equal(1, concepts.GetProperty("totalCount").GetInt32());
+
+        var outgoing = concepts.GetProperty("nodes")[0].GetProperty("outgoing").EnumerateArray().ToArray();
+        Assert.Contains(
+            outgoing,
+            e => e.GetProperty("field").GetString() == "state"
+                && e.GetProperty("target").GetString() == "state:active");
+        Assert.Contains(
+            outgoing,
+            e => e.GetProperty("field").GetString() == "owner"
+                && e.GetProperty("target").GetString() == "owner:core");
+    }
 }

@@ -22,14 +22,25 @@ internal sealed class KnowledgeReadQuery
         CancellationToken ct = default) =>
         await new CdpQueryRoot().Knowledge(_call, query, layer, first, ct).ConfigureAwait(false);
 
-    public Task<EngineEnvelopeNode> Tags(string? query = null, string mode = "inventory", CancellationToken ct = default)
+    public Task<EngineEnvelopeNode> Tags(
+        string? query = null,
+        string mode = "inventory",
+        string? tag = null,
+        string? subdir = null,
+        int limit = 50,
+        CancellationToken ct = default)
     {
         var args = new Dictionary<string, JsonElement>(StringComparer.Ordinal)
         {
             ["mode"] = JsonSerializer.SerializeToElement(mode),
+            ["limit"] = JsonSerializer.SerializeToElement(Math.Clamp(limit, 1, 500)),
         };
         if (!string.IsNullOrWhiteSpace(query))
             args["query"] = JsonSerializer.SerializeToElement(query);
+        if (!string.IsNullOrWhiteSpace(tag))
+            args["tag"] = JsonSerializer.SerializeToElement(tag);
+        if (!string.IsNullOrWhiteSpace(subdir))
+            args["subdir"] = JsonSerializer.SerializeToElement(subdir);
         return DispatchAsync("memory_world_knowledge_tags", "knowledge_tags/v0", args, ct);
     }
 
@@ -83,11 +94,24 @@ internal sealed class KnowledgeReadQuery
             var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var totalSum = 0;
             string? cacheNote = null;
+            var matchedAnyFacet = false;
+            Exception? lastMiss = null;
 
             foreach (var f in AllFacets)
             {
-                var part = await ConceptsForSingleFacetAsync(f, where, query, subdir, includeFields, clampedFirst, ct)
-                    .ConfigureAwait(false);
+                KnowledgeConceptConnection part;
+                try
+                {
+                    part = await ConceptsForSingleFacetAsync(f, where, query, subdir, includeFields, clampedFirst, ct)
+                        .ConfigureAwait(false);
+                }
+                catch (GraphQLException ex) when (!string.IsNullOrWhiteSpace(subdir) && IsRecoverableFacetMiss(ex.Message))
+                {
+                    lastMiss = ex;
+                    continue;
+                }
+
+                matchedAnyFacet = true;
                 totalSum += part.TotalCount;
                 cacheNote ??= part.Cache;
                 foreach (var n in part.Nodes)
@@ -96,6 +120,9 @@ internal sealed class KnowledgeReadQuery
                         merged.Add(n);
                 }
             }
+
+            if (!matchedAnyFacet && lastMiss is not null)
+                throw lastMiss;
 
             var sliced = merged.Take(clampedFirst).ToList();
             return new KnowledgeConceptConnection(totalSum, sliced.Count, cacheNote, "all", sliced);

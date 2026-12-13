@@ -85,11 +85,16 @@ internal sealed class MemoryScopeGateway
             ApplyPathArg(dict, "file_path", injectIfEmpty: false);
         }
 
-        // subdir/path: list injects facet root; knowledge_tags federated recall does not (CDP-ADR-0210).
+        // subdir/path: kb_list scopes via allowed_roots (so multi-root facets scan all roots when subdir is omitted);
+        // knowledge_tags/recall_knowledge stay federated (CDP-ADR-0210).
         var listLike = underlyingName is "kb_list";
-        // Citizen wire uses path=; AN list/tags only read subdir — mirror before inject.
-        if (listLike && HasNonEmpty(dict, "path") && !HasNonEmpty(dict, "subdir"))
-            dict["subdir"] = dict["path"];
+        // Citizen wire uses path=; AN list/tags only read subdir — mirror before validating.
+        if (listLike)
+        {
+            dict["allowed_roots"] = JsonSerializer.SerializeToElement(_roots.ToArray());
+            if (HasNonEmpty(dict, "path") && !HasNonEmpty(dict, "subdir"))
+                dict["subdir"] = dict["path"];
+        }
 
         if (underlyingName is "knowledge_tags" or "recall_knowledge")
         {
@@ -103,12 +108,9 @@ internal sealed class MemoryScopeGateway
             if (HasNonEmpty(dict, "subdir"))
                 ApplyPathArg(dict, "subdir", injectIfEmpty: false);
         }
-        else if (listLike || HasNonEmpty(dict, "subdir"))
+        else if (HasNonEmpty(dict, "subdir"))
         {
-            // path=. / subdir=. = hub-only for kb_list — never PreferInject worlds over it.
-            var hubList = listLike
-                && (IsHubListMarker(dict, "subdir") || IsHubListMarker(dict, "path"));
-            ApplyPathArg(dict, "subdir", injectIfEmpty: listLike && !hubList);
+            ApplyPathArg(dict, "subdir", injectIfEmpty: false);
         }
 
         if (HasNonEmpty(dict, "path") || (dict.TryGetValue("path", out var pathEl)

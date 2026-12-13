@@ -5,7 +5,7 @@ default_object = "kb"
 
 [memory.world]
 enabled = true
-roots = ["worlds", "META", "."]
+roots = ["worlds", "META", "adr", "ideas", "onboarding", "language", "."]
 
 [memory.project]
 enabled = true

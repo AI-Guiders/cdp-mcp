@@ -24,8 +24,8 @@ internal sealed partial class CdpSettings
     public DeploySettings Deploy { get; init; } = new();
     public VendorCatalogOptions Vendor { get; init; } = VendorCatalog.CreateBuiltInDefaults();
 
-    /// <summary>worlds + META + "." knowledge-root hub (SHOWCASE.md, index-*.md).</summary>
-    public static readonly string[] DefaultWorldRoots = ["worlds", "META", "."];
+    /// <summary>worlds + META + adr + ideas + onboarding + language + "." knowledge-root hub (SHOWCASE.md, index-*.md).</summary>
+    public static readonly string[] DefaultWorldRoots = ["worlds", "META", "adr", "ideas", "onboarding", "language", "."];
     /// <summary>Project cards + personal Kolb/free-theme parks (interim; no separate memory_personal domain).</summary>
     public static readonly string[] DefaultProjectRoots = ["work/projects", "personal"];
     public static readonly string[] DefaultSkillRoots = ["domains", "templates"];
