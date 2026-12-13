@@ -68,6 +68,29 @@ internal sealed class KnowledgeReadQueryType : ObjectType<KnowledgeReadQuery>
             });
 
         descriptor
+            .Field("concepts")
+            .Description("Typed OKF bundle graph query with recursive boolean where-filter (AND/OR/NOT over any YAML field and edges).")
+            .Argument("where", a => a.Type<KnowledgeConceptFilterInputType>())
+            .Argument("query", a => a.Type<StringType>())
+            .Argument("subdir", a => a.Type<StringType>())
+            .Argument("facet", a => a.Type<StringType>().DefaultValue("world"))
+            .Argument("includeFields", a => a.Type<BooleanType>().DefaultValue(false))
+            .Argument("first", a => a.Type<IntType>().DefaultValue(50))
+            .Type<NonNullType<KnowledgeConceptConnectionType>>()
+            .Resolve(async ctx =>
+            {
+                var parent = ctx.Parent<KnowledgeReadQuery>();
+                return await parent.Concepts(
+                    ctx.ArgumentValue<KnowledgeConceptFilterInput?>("where"),
+                    ctx.ArgumentValue<string?>("query"),
+                    ctx.ArgumentValue<string?>("subdir"),
+                    ctx.ArgumentValue<string>("facet"),
+                    ctx.ArgumentValue<bool>("includeFields"),
+                    ctx.ArgumentValue<int>("first"),
+                    ctx.RequestAborted).ConfigureAwait(false);
+            });
+
+        descriptor
             .Field("definition")
             .Argument("definitionId", a => a.Type<NonNullType<StringType>>())
             .Argument("packId", a => a.Type<StringType>())

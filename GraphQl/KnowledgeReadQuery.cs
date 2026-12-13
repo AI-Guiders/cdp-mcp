@@ -1,5 +1,7 @@
 #nullable enable
+using System.Globalization;
 using System.Text.Json;
+using Cdp.ScriptableIde;
 using HotChocolate;
 
 namespace CdpMcp.GraphQl;
@@ -47,6 +49,154 @@ internal sealed class KnowledgeReadQuery
             args["subdir"] = JsonSerializer.SerializeToElement(subdir);
         return DispatchAsync("memory_world_kb_list", "knowledge_list/v0", args, ct);
     }
+
+    /// <summary>Typed OKF bundle graph query with recursive boolean where-filter (AND/OR/NOT over any YAML field and edges).</summary>
+    public async Task<KnowledgeConceptConnection> Concepts(
+        KnowledgeConceptFilterInput? where = null,
+        string? query = null,
+        string? subdir = null,
+        string facet = "world",
+        bool includeFields = false,
+        int first = 50,
+        CancellationToken ct = default)
+    {
+        var normFacet = string.IsNullOrWhiteSpace(facet) ? "world" : facet.Trim().ToLowerInvariant();
+        var toolName = normFacet switch
+        {
+            "world" => "memory_world_kb_list",
+            "project" => "memory_project_kb_list",
+            "skill" => "memory_skill_kb_list",
+            _ => throw new GraphQLException($"unsupported_facet: '{facet}'. Expected world | project | skill.")
+        };
+
+        if (_call.DispatchToolAsync is null)
+            throw new GraphQLException($"dispatch_unavailable: need DispatchToolAsync for {toolName}");
+
+        var clampedFirst = Math.Clamp(first, 1, 500);
+        var args = new Dictionary<string, JsonElement>(StringComparer.Ordinal)
+        {
+            ["limit"] = JsonSerializer.SerializeToElement(clampedFirst),
+            ["include_fields"] = JsonSerializer.SerializeToElement(includeFields),
+        };
+
+        if (!string.IsNullOrWhiteSpace(subdir))
+            args["subdir"] = JsonSerializer.SerializeToElement(subdir.Trim());
+        if (!string.IsNullOrWhiteSpace(query))
+            args["query"] = JsonSerializer.SerializeToElement(query.Trim());
+
+        var whereEl = where?.ToWhereJsonElement();
+        if (whereEl.HasValue)
+        {
+            args["where"] = whereEl.Value;
+        }
+        else if (string.IsNullOrWhiteSpace(query))
+        {
+            args["where"] = JsonSerializer.SerializeToElement(new { id = new { exists = true } });
+        }
+
+        string json;
+        try
+        {
+            json = await _call.DispatchToolAsync(toolName, args, ct).ConfigureAwait(false);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new GraphQLException($"invalid_filter: {ex.Message}");
+        }
+
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        if (root.TryGetProperty("ok", out var okEl) && okEl.ValueKind == JsonValueKind.False)
+        {
+            var err = root.TryGetProperty("error", out var errEl) ? errEl.GetString() : "concepts_failed";
+            throw new GraphQLException($"{err}: {toolName} failed");
+        }
+
+        var total = root.TryGetProperty("total", out var totEl) && totEl.TryGetInt32(out var tot) ? tot : 0;
+        var returned = root.TryGetProperty("returned", out var retEl) && retEl.TryGetInt32(out var ret) ? ret : 0;
+        var cache = root.TryGetProperty("cache", out var cacheEl) && cacheEl.ValueKind == JsonValueKind.String
+            ? cacheEl.GetString()
+            : null;
+
+        var nodes = new List<KnowledgeConceptNode>();
+        if (root.TryGetProperty("files", out var filesEl) && filesEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in filesEl.EnumerateArray())
+            {
+                var path = OptStr(item, "path") ?? "";
+                var id = OptStr(item, "id") ?? path;
+                var type = OptStr(item, "type") ?? "Concept";
+                var title = OptStr(item, "title") ?? id;
+                var description = OptStr(item, "description");
+                var status = OptStr(item, "status") ?? "stable";
+                var trust = OptStr(item, "trust") ?? "Unverified";
+                var contour = OptStr(item, "contour");
+                var domain = OptStr(item, "domain");
+                var world = OptStr(item, "world");
+                var layer = OptStr(item, "layer");
+                var scope = OptStr(item, "scope");
+                var project = OptStr(item, "project");
+                var epistemic = OptStr(item, "epistemic");
+                var outDeg = item.TryGetProperty("out_degree", out var od) && od.TryGetInt32(out var odVal) ? odVal : 0;
+                var inDeg = item.TryGetProperty("in_degree", out var idg) && idg.TryGetInt32(out var idVal) ? idVal : 0;
+
+                var fields = new List<KnowledgeFieldEntry>();
+                if (item.TryGetProperty("fields", out var fieldsEl) && fieldsEl.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (var prop in fieldsEl.EnumerateObject())
+                    {
+                        fields.Add(new KnowledgeFieldEntry(prop.Name, FormatFieldValue(prop.Value)));
+                    }
+                }
+
+                var anchor = !string.IsNullOrWhiteSpace(path)
+                    ? Anchor.File(path)
+                    : Anchor.File(id + ".md");
+
+                nodes.Add(new KnowledgeConceptNode(
+                    id,
+                    path,
+                    type,
+                    title,
+                    description,
+                    status,
+                    trust,
+                    contour,
+                    domain,
+                    world,
+                    layer,
+                    scope,
+                    project,
+                    epistemic,
+                    outDeg,
+                    inDeg,
+                    fields,
+                    anchor));
+            }
+        }
+
+        if (returned == 0 && nodes.Count > 0)
+            returned = nodes.Count;
+
+        return new KnowledgeConceptConnection(total, returned, cache, normFacet, nodes);
+    }
+
+    static string? OptStr(JsonElement obj, string prop) =>
+        obj.TryGetProperty(prop, out var el) && el.ValueKind == JsonValueKind.String
+            ? el.GetString()
+            : null;
+
+    static string? FormatFieldValue(JsonElement el) => el.ValueKind switch
+    {
+        JsonValueKind.Null or JsonValueKind.Undefined => null,
+        JsonValueKind.String => el.GetString(),
+        JsonValueKind.True => "true",
+        JsonValueKind.False => "false",
+        JsonValueKind.Number => el.TryGetInt64(out var l)
+            ? l.ToString(CultureInfo.InvariantCulture)
+            : el.GetDouble().ToString(CultureInfo.InvariantCulture),
+        _ => el.GetRawText()
+    };
 
     public Task<EngineEnvelopeNode> Definition(
         string definitionId,
